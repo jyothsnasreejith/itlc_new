@@ -116,6 +116,33 @@ CREATE TABLE IF NOT EXISTS event_registrations (
     KEY idx_reg_member (member_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- ITLC tour responses are stored independently from event registrations.
+CREATE TABLE IF NOT EXISTS tour_registrations (
+    id VARCHAR(36) PRIMARY KEY,
+    member_id VARCHAR(36) NOT NULL,
+    response VARCHAR(20) NOT NULL DEFAULT 'pending',
+    participant_name VARCHAR(255) NOT NULL,
+    participant_phone VARCHAR(50) NOT NULL,
+    adult_count INT NOT NULL DEFAULT 1,
+    room_sharing_basis VARCHAR(20) NOT NULL DEFAULT '2',
+    children_included TINYINT(1) NOT NULL DEFAULT 0,
+    children_with_bed INT NOT NULL DEFAULT 0,
+    children_without_bed INT NOT NULL DEFAULT 0,
+    children_below_six INT NOT NULL DEFAULT 0,
+    special_requirements TEXT NULL,
+    payment_status VARCHAR(50) NOT NULL DEFAULT 'not_required',
+    payment_id VARCHAR(100) NULL,
+    adults_amount DECIMAL(10, 2) NOT NULL DEFAULT 0,
+    children_with_bed_amount DECIMAL(10, 2) NOT NULL DEFAULT 0,
+    children_without_bed_amount DECIMAL(10, 2) NOT NULL DEFAULT 0,
+    total_amount DECIMAL(10, 2) NOT NULL DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_tour_registration_member FOREIGN KEY (member_id) REFERENCES members (id) ON DELETE CASCADE,
+    UNIQUE KEY uq_tour_registration_member (member_id),
+    KEY idx_tour_registration_response (response)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- 5. Event Attendance Table
 CREATE TABLE IF NOT EXISTS event_attendance (
     id VARCHAR(36) PRIMARY KEY,
