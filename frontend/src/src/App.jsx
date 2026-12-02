@@ -7,6 +7,7 @@ const EventDetailsRegistration = lazy(() => import('./pages/EventDetailsRegistra
 const EventAttendingPoster = lazy(() => import('./pages/EventAttendingPoster'))
 const UnifiedEventRegistration = lazy(() => import('./pages/UnifiedEventRegistration'))
 const EventRegistrationConfirmation = lazy(() => import('./pages/EventRegistrationConfirmation'))
+const TourRegistration = lazy(() => import('./pages/TourRegistration'))
 const SubmissionThanks = lazy(() => import('./pages/SubmissionThanks'))
 const EventSelfCheckIn = lazy(() => import('./pages/EventSelfCheckIn'))
 
@@ -94,6 +95,7 @@ function App() {
         <Route path="/public/event/:id/poster" element={<EventAttendingPoster />} />
         <Route path="/unified-event-registration/:eventId" element={<UnifiedEventRegistration />} />
         <Route path="/event-registration/:eventId" element={<EventRegistrationConfirmation />} />
+        <Route path="/itlc-tour-registration" element={<TourRegistration />} />
         <Route path="/thanks" element={<SubmissionThanks />} />
         <Route path="/attend/:eventId" element={<EventSelfCheckIn />} />
         

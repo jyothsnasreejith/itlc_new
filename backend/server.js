@@ -45,6 +45,44 @@ app.use('/api/auth', authRoutes);
 app.post('/api/functions/forgot-pin', forgotPinHandler);
 app.post('/api/functions/reset-pin', resetPinHandler);
 
+// Tour registrations are kept in their own table, separate from event attendance.
+app.post('/api/tour-registrations', async (req, res) => {
+  const { memberId, response, participantName, participantPhone, adultCount, roomSharingBasis, childrenIncluded, childrenWithBed, childrenWithoutBed, childrenBelowSix, specialRequirements, paymentId } = req.body || {};
+  if (!memberId || !['accepted', 'declined'].includes(response) || !participantName || !participantPhone) {
+    return res.status(400).json({ error: 'Member, participant details, and a valid tour response are required.' });
+  }
+
+  try {
+    const [members] = await pool.query('SELECT id FROM members WHERE id = ? LIMIT 1', [memberId]);
+    if (!members.length) return res.status(404).json({ error: 'ITLC member not found.' });
+    if (response === 'accepted' && !paymentId) {
+      return res.status(402).json({ error: 'Successful Razorpay payment is required before registration.' });
+    }
+    const adults = Math.max(1, Math.min(20, parseInt(adultCount, 10) || 1));
+    const withBed = Math.max(0, Math.min(20, parseInt(childrenWithBed, 10) || 0));
+    const withoutBed = Math.max(0, Math.min(20, parseInt(childrenWithoutBed, 10) || 0));
+    const belowSix = Math.max(0, Math.min(20, parseInt(childrenBelowSix, 10) || 0));
+    const adultRate = roomSharingBasis === '3' ? 3000 : 3750;
+    const adultsAmount = response === 'accepted' ? adults * adultRate : 0;
+    const withBedAmount = response === 'accepted' ? withBed * 2200 : 0;
+    const withoutBedAmount = response === 'accepted' ? withoutBed * 1800 : 0;
+    const totalAmount = adultsAmount + withBedAmount + withoutBedAmount;
+    const id = uuidv4();
+    await pool.query(
+      `INSERT INTO tour_registrations
+       (id, member_id, response, participant_name, participant_phone, adult_count, room_sharing_basis, children_included, children_with_bed, children_without_bed, children_below_six, special_requirements, payment_status, payment_id, adults_amount, children_with_bed_amount, children_without_bed_amount, total_amount)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE response = VALUES(response), participant_name = VALUES(participant_name), participant_phone = VALUES(participant_phone), adult_count = VALUES(adult_count), room_sharing_basis = VALUES(room_sharing_basis), children_included = VALUES(children_included), children_with_bed = VALUES(children_with_bed), children_without_bed = VALUES(children_without_bed), children_below_six = VALUES(children_below_six), special_requirements = VALUES(special_requirements), payment_status = VALUES(payment_status), payment_id = VALUES(payment_id), adults_amount = VALUES(adults_amount), children_with_bed_amount = VALUES(children_with_bed_amount), children_without_bed_amount = VALUES(children_without_bed_amount), total_amount = VALUES(total_amount), updated_at = CURRENT_TIMESTAMP`,
+      [id, memberId, response, participantName, participantPhone, adults, roomSharingBasis === '3' ? '3' : '2', childrenIncluded ? 1 : 0, withBed, withoutBed, belowSix, specialRequirements || null, response === 'accepted' ? 'paid' : 'not_required', paymentId || null, adultsAmount, withBedAmount, withoutBedAmount, totalAmount]
+    );
+    const [rows] = await pool.query('SELECT * FROM tour_registrations WHERE member_id = ? LIMIT 1', [memberId]);
+    return res.status(200).json(rows[0]);
+  } catch (err) {
+    console.error('Tour registration save error:', err);
+    return res.status(500).json({ error: 'Unable to save tour registration.' });
+  }
+});
+
 
 // Ensure uploads folder exists (skip in serverless environments to prevent EROFS errors)
 const uploadsDir = path.join(__dirname, 'uploads');
