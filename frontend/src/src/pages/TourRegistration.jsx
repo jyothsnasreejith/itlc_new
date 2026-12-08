@@ -3,11 +3,45 @@ import { supabase } from '../lib/supabase'
 import ForgotPinModal from '../components/ForgotPinModal'
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api'
-const blankForm = {
-  participantName: '', participantPhone: '', adultCount: 1, roomSharingBasis: '2',
-  childrenWithBed: 0, childrenWithoutBed: 0, childrenBelowSix: 0, specialRequirements: ''
+const SHARING_TYPES = {
+  single: { label: 'Single Occupancy', maxAdults: 1, rate: 5500 },
+  double: { label: 'Double Sharing', maxAdults: 2, rate: 3750 },
+  triple: { label: 'Triple Sharing', maxAdults: 3, rate: 3000 },
+  four: { label: 'Four Sharing', maxAdults: 4, rate: 2900 }
 }
+const CHILD_RATE_WITH_BED = 2200 // aged 6-12
+const CHILD_RATE_WITHOUT_BED = 1800
+const MAX_ROOM_COUNT = 20
+const MAX_PER_ROOM_COUNT = 20
+const blankRoom = () => ({ adultCount: '', sharingType: '', hasChildren: false, childrenWithBed: 0, childrenWithoutBed: 0, childrenBelowFive: 0 })
+const blankForm = { participantName: '', participantPhone: '', specialRequirements: '' }
 const money = amount => `₹${Number(amount).toLocaleString('en-IN')}`
+
+function roomValidationError(room) {
+  const adults = Number(room.adultCount)
+  if (room.adultCount === '' || !Number.isInteger(adults) || adults < 1) return 'Enter the number of adults (at least 1).'
+  if (!room.sharingType) return 'Select a sharing type.'
+  const sharing = SHARING_TYPES[room.sharingType]
+  if (adults > sharing.maxAdults) return `${sharing.label} allows a maximum of ${sharing.maxAdults} adult(s). Reduce the adult count or choose a different sharing type.`
+  for (const [field, label] of [['childrenWithBed', 'Children aged 6-12'], ['childrenWithoutBed', 'Children without bed'], ['childrenBelowFive', 'Children below 5 years']]) {
+    const n = Number(room[field])
+    if (!Number.isInteger(n) || n < 0 || n > MAX_PER_ROOM_COUNT) return `${label} must be a whole number between 0 and ${MAX_PER_ROOM_COUNT}.`
+  }
+  return ''
+}
+
+function safeParseRooms(raw) {
+  try { return JSON.parse(raw) } catch { return null }
+}
+
+function roomCost(room) {
+  const sharing = SHARING_TYPES[room.sharingType]
+  if (!sharing || roomValidationError(room)) return 0
+  const adults = Number(room.adultCount) * sharing.rate
+  const withBed = Number(room.childrenWithBed || 0) * CHILD_RATE_WITH_BED
+  const withoutBed = Number(room.childrenWithoutBed || 0) * CHILD_RATE_WITHOUT_BED
+  return adults + withBed + withoutBed
+}
 
 export default function TourRegistration() {
   const [step, setStep] = useState('phone')
@@ -16,8 +50,8 @@ export default function TourRegistration() {
   const [member, setMember] = useState(null)
   const [saved, setSaved] = useState(null)
   const [form, setForm] = useState(blankForm)
+  const [rooms, setRooms] = useState([blankRoom()])
   const [response, setResponse] = useState('accepted')
-  const [childrenIncluded, setChildrenIncluded] = useState(false)
   const [busy, setBusy] = useState(false)
   const [paymentInProgress, setPaymentInProgress] = useState(false)
   const [error, setError] = useState('')
@@ -49,15 +83,33 @@ export default function TourRegistration() {
     const { data, error: queryError } = await supabase.from('tour_registrations').select('*').eq('member_id', foundMember.id).maybeSingle()
     if (queryError) throw queryError
     setSaved(data)
-    setChildrenIncluded(Boolean(data?.children_included) || Number(data?.children_with_bed || 0) + Number(data?.children_without_bed || 0) + Number(data?.children_below_six || 0) > 0)
-    setForm({ ...blankForm, participantName: foundMember.full_name || '', participantPhone: foundMember.phone_number || '', ...(data ? {
-      participantName: data.participant_name || foundMember.full_name || '', participantPhone: data.participant_phone || foundMember.phone_number || '',
-      adultCount: data.adult_count ?? 1, roomSharingBasis: data.room_sharing_basis || '2',
-      childrenWithBed: data.children_with_bed ?? 0, childrenWithoutBed: data.children_without_bed ?? 0,
-      childrenBelowSix: data.children_below_six ?? 0, specialRequirements: data.special_requirements || ''
-    } : {}) })
+    const rawRooms = data?.rooms_json
+    const savedRooms = Array.isArray(rawRooms) ? rawRooms : (typeof rawRooms === 'string' ? safeParseRooms(rawRooms) : null)
+    const firstSaved = savedRooms && savedRooms[0]
+    if (firstSaved) {
+      const childrenWithBed = firstSaved.childrenWithBed ?? 0
+      const childrenWithoutBed = firstSaved.childrenWithoutBed ?? 0
+      const childrenBelowFive = firstSaved.childrenBelowFive ?? 0
+      setRooms([{
+        adultCount: firstSaved.adultCount ?? '',
+        sharingType: firstSaved.sharingType || '',
+        hasChildren: Number(childrenWithBed) + Number(childrenWithoutBed) + Number(childrenBelowFive) > 0,
+        childrenWithBed, childrenWithoutBed, childrenBelowFive
+      }])
+    } else {
+      setRooms([blankRoom()])
+    }
+    setForm({
+      participantName: data?.participant_name || foundMember.full_name || '',
+      participantPhone: data?.participant_phone || foundMember.phone_number || '',
+      specialRequirements: data?.special_requirements || ''
+    })
     setResponse(data?.response === 'declined' ? 'declined' : 'accepted')
     setStep('form')
+  }
+
+  function updateRoom(index, field, value) {
+    setRooms(current => current.map((r, i) => (i === index ? { ...r, [field]: value } : r)))
   }
 
   async function verifyPin(e) {
@@ -80,6 +132,11 @@ export default function TourRegistration() {
       if (response === 'declined') {
         await persistRegistration(null)
         return
+      }
+      if (rooms.length === 0) throw new Error('At least one room is required.')
+      for (let i = 0; i < rooms.length; i++) {
+        const roomError = roomValidationError(rooms[i])
+        if (roomError) throw new Error(`Room ${i + 1}: ${roomError}`)
       }
       if (totalAmount <= 0) throw new Error('The payment amount must be greater than zero.')
       if (!await loadRazorpay()) throw new Error('Unable to load Razorpay. Check your internet connection and try again.')
@@ -107,7 +164,7 @@ export default function TourRegistration() {
   async function persistRegistration(payment) {
     const result = await fetch(`${API_URL}/tour-registrations`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ memberId: member.id, response, ...form, childrenIncluded, paymentId: payment?.razorpay_payment_id || null, paymentStatus: payment ? 'paid' : 'not_required' })
+      body: JSON.stringify({ memberId: member.id, response, ...form, rooms, paymentId: payment?.razorpay_payment_id || null, paymentStatus: payment ? 'paid' : 'not_required' })
     })
     const data = await result.json()
     if (!result.ok) throw new Error(data.error || 'Unable to save your response.')
@@ -128,10 +185,7 @@ export default function TourRegistration() {
 
   const inputClass = 'w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-slate-800 outline-none transition focus:border-blue-600 focus:ring-4 focus:ring-blue-100'
   const labelClass = 'mb-2 block text-sm font-semibold text-slate-700'
-  const adultsAmount = Number(form.adultCount || 0) * (form.roomSharingBasis === '3' ? 3000 : 3750)
-  const childWithBedAmount = Number(form.childrenWithBed || 0) * 2200
-  const childWithoutBedAmount = Number(form.childrenWithoutBed || 0) * 1800
-  const totalAmount = response === 'accepted' ? adultsAmount + childWithBedAmount + childWithoutBedAmount : 0
+  const totalAmount = response === 'accepted' ? rooms.reduce((sum, r) => sum + roomCost(r), 0) : 0
   const setField = (name, value) => setForm(current => ({ ...current, [name]: value }))
 
   return (
@@ -170,10 +224,19 @@ export default function TourRegistration() {
             {step === 'form' && <form onSubmit={saveRegistration} className="space-y-6">
               <section className="space-y-8 border-b border-slate-100 pb-8">
                 <div><SectionTitle number="01" title="Participant Details" /><div className="mt-5 space-y-4"><div><label className={labelClass}>Full Name *</label><input className={inputClass} value={form.participantName} onChange={e => setField('participantName', e.target.value)} required placeholder="Enter your full name" /></div><div><label className={labelClass}>Mobile Number *</label><input className={inputClass} type="tel" value={form.participantPhone} onChange={e => setField('participantPhone', e.target.value)} required placeholder="Enter mobile number" /></div></div></div>
-                <div><SectionTitle number="02" title="Adult Accommodation" /><div className="mt-5 space-y-5"><div><label className={labelClass}>Number of Adults *</label><input className={inputClass} type="number" min="1" max="20" value={form.adultCount} onChange={e => setField('adultCount', e.target.value)} required /></div><fieldset><legend className={labelClass}>Select Room Sharing Basis</legend><div className="space-y-3">{[['3', 3000], ['2', 3750]].map(([basis, price]) => <label key={basis} className={`flex cursor-pointer items-center justify-between rounded-xl border p-4 ${form.roomSharingBasis === basis ? 'border-emerald-800 bg-[#edf4ee]' : 'border-slate-200'}`}><span className="flex items-center gap-3"><input type="radio" name="roomSharingBasis" value={basis} checked={form.roomSharingBasis === basis} onChange={() => setField('roomSharingBasis', basis)} className="accent-emerald-900" /><span><strong className="block">{basis} Sharing</strong><small>Per person including tax</small></span></span><strong>{money(price)}</strong></label>)}</div></fieldset></div></div>
-                <div><SectionTitle number="03" title="Children Details" /><label className="mt-5 flex items-center gap-3 rounded-xl border border-slate-200 bg-[#f5f8f4] p-4"><input type="checkbox" checked={childrenIncluded} onChange={e => { const included = e.target.checked; setChildrenIncluded(included); if (!included) setForm(current => ({ ...current, childrenWithBed: 0, childrenWithoutBed: 0, childrenBelowSix: 0 })) }} className="h-5 w-5 accent-emerald-900" /><span className="font-semibold">Are you bringing children?</span></label>{childrenIncluded && <div className="mt-4 space-y-5 rounded-2xl border border-slate-200 bg-[#fbfcfa] p-5"><p className="text-sm text-slate-500">Select the number of children in each category.</p><PriceCount label="Child with Bed" price="₹2,200" value={form.childrenWithBed} onChange={v => setField('childrenWithBed', v)} inputClass={inputClass} /><PriceCount label="Child without Bed" price="₹1,800" value={form.childrenWithoutBed} onChange={v => setField('childrenWithoutBed', v)} inputClass={inputClass} /><PriceCount label="Child below 6 years" price="FREE" value={form.childrenBelowSix} onChange={v => setField('childrenBelowSix', v)} inputClass={inputClass} /></div>}</div>
-                <div><SectionTitle number="04" title="Additional Information" /><div className="mt-5"><label className={labelClass}>Special Requirements / Notes</label><textarea className={inputClass} rows={3} value={form.specialRequirements} onChange={e => setField('specialRequirements', e.target.value)} placeholder="Any special requirements?" /></div></div>
-                <div><SectionTitle number="05" title="Booking Summary" /><div className="mt-5 rounded-2xl bg-[#f1f6ef] p-5 sm:p-7"><SummaryRow label="Adults Package" value={money(response === 'accepted' ? adultsAmount : 0)} /><SummaryRow label="Children with Bed" value={money(response === 'accepted' ? childWithBedAmount : 0)} /><SummaryRow label="Children without Bed" value={money(response === 'accepted' ? childWithoutBedAmount : 0)} /><SummaryRow label="Children below 6" value="FREE" /><div className="my-4 border-t border-emerald-900/15" /><div className="flex items-center justify-between text-lg font-bold"><span>Total Amount</span><span className="text-2xl">{money(totalAmount)}</span></div><p className="mt-3 text-xs text-slate-500">All package prices include applicable taxes. Children below 6 years are complimentary.</p></div></div>
+                {response === 'accepted' && <div>
+                  <SectionTitle number="02" title="Room Guest Details" />
+                  <div className="mt-5">
+                    <RoomCard index={0} room={rooms[0]} inputClass={inputClass} labelClass={labelClass}
+                      onChange={(field, value) => updateRoom(0, field, value)} canRemove={false} />
+                  </div>
+                </div>}
+                <div><SectionTitle number="03" title="Additional Information" /><div className="mt-5"><label className={labelClass}>Special Requirements / Notes</label><textarea className={inputClass} rows={3} value={form.specialRequirements} onChange={e => setField('specialRequirements', e.target.value)} placeholder="Any special requirements?" /></div></div>
+                {response === 'accepted' && <div><SectionTitle number="04" title="Booking Summary" /><div className="mt-5 rounded-2xl bg-[#f1f6ef] p-5 sm:p-7">
+                  {rooms.map((room, index) => <SummaryRow key={index} label={`Room ${index + 1} (${SHARING_TYPES[room.sharingType]?.label || 'Select sharing type'})`} value={money(roomCost(room))} />)}
+                  <div className="my-4 border-t border-emerald-900/15" /><div className="flex items-center justify-between text-lg font-bold"><span>Total Amount</span><span className="text-2xl">{money(totalAmount)}</span></div>
+                  <p className="mt-3 text-xs text-slate-500">All package prices include applicable taxes. Children below 5 years are complimentary.</p>
+                </div></div>}
               </section>
               <button disabled={busy || paymentInProgress} className="w-full rounded-xl bg-[#24513a] px-5 py-4 font-bold text-white transition hover:bg-[#193d2a] disabled:opacity-60">{busy ? 'Preparing secure payment…' : paymentInProgress ? 'Complete payment in Razorpay…' : response === 'accepted' ? `Pay ${money(totalAmount)} & Submit Registration →` : 'Submit Decline →'}</button>
             </form>}
@@ -202,7 +265,69 @@ function SectionTitle({ number, title }) {
 }
 
 function PriceCount({ label, price, value, onChange, inputClass }) {
-  return <div><div className="mb-2 flex items-center justify-between text-sm font-semibold"><span>{label}</span><span className="text-emerald-800">{price}</span></div><input className={inputClass} type="number" min="0" max="20" value={value} onChange={e => onChange(e.target.value)} /></div>
+  return <div><div className="mb-2 flex items-center justify-between text-sm font-semibold"><span>{label}</span><span className="text-emerald-800">{price}</span></div><input className={inputClass} type="number" min="0" max={MAX_PER_ROOM_COUNT} value={value} onChange={e => onChange(e.target.value)} /></div>
+}
+
+function RoomCard({ index, room, onChange, onRemove, canRemove, inputClass, labelClass }) {
+  const validationError = roomValidationError(room)
+  const cost = roomCost(room)
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-[#fbfcfa] p-5">
+      <div className="mb-4 flex items-center justify-between">
+        <h4 className="font-bold text-[#174b36]">Room {index + 1}</h4>
+        {canRemove && <button type="button" onClick={onRemove} className="text-sm font-semibold text-red-600 hover:underline">Remove</button>}
+      </div>
+
+      <div className="mb-4">
+        <label className={labelClass}>Number of Adults *</label>
+        <input className={inputClass} type="number" min="1" max={MAX_PER_ROOM_COUNT} value={room.adultCount}
+          onChange={e => onChange('adultCount', e.target.value)} required />
+      </div>
+
+      <fieldset className="mb-4">
+        <legend className={labelClass}>Select Sharing Type *</legend>
+        <div className="space-y-3">
+          {Object.entries(SHARING_TYPES).map(([key, type]) => (
+            <label key={key} className={`flex cursor-pointer items-center justify-between rounded-xl border p-4 ${room.sharingType === key ? 'border-emerald-800 bg-[#edf4ee]' : 'border-slate-200'}`}>
+              <span className="flex items-center gap-3">
+                <input type="radio" name={`sharingType-${index}`} value={key} checked={room.sharingType === key}
+                  onChange={() => onChange('sharingType', key)} className="accent-emerald-900" />
+                <span><strong className="block">{type.label}</strong><small>Max {type.maxAdults} adult(s), per person including tax</small></span>
+              </span>
+              <strong>{money(type.rate)}</strong>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      {validationError && <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{validationError}</p>}
+
+      <div className="mb-4">
+        <label className="flex items-center gap-3 rounded-xl border border-slate-200 bg-[#f5f8f4] p-4">
+          <input type="checkbox" checked={room.hasChildren} onChange={e => {
+            const checked = e.target.checked
+            onChange('hasChildren', checked)
+            if (!checked) {
+              onChange('childrenWithBed', 0)
+              onChange('childrenWithoutBed', 0)
+              onChange('childrenBelowFive', 0)
+            }
+          }} className="h-5 w-5 accent-emerald-900" />
+          <span className="font-semibold">Accompanying children in this room?</span>
+        </label>
+        {room.hasChildren && <div className="mt-4 space-y-5 rounded-2xl border border-slate-200 bg-white p-5">
+          <PriceCount label="Children aged 6-12 years" price="₹2,200" value={room.childrenWithBed} onChange={v => onChange('childrenWithBed', v)} inputClass={inputClass} />
+          <PriceCount label="Children without bed" price="₹1,800" value={room.childrenWithoutBed} onChange={v => onChange('childrenWithoutBed', v)} inputClass={inputClass} />
+          <PriceCount label="Children below 5 years" price="FREE" value={room.childrenBelowFive} onChange={v => onChange('childrenBelowFive', v)} inputClass={inputClass} />
+        </div>}
+      </div>
+
+      <div className="rounded-xl bg-white p-4 text-right">
+        <span className="text-sm text-slate-500">Room Cost: </span>
+        <strong className="text-lg">{money(cost)}</strong>
+      </div>
+    </div>
+  )
 }
 
 function SummaryRow({ label, value }) {

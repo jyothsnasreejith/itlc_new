@@ -46,34 +46,116 @@ app.post('/api/functions/forgot-pin', forgotPinHandler);
 app.post('/api/functions/reset-pin', resetPinHandler);
 
 // Tour registrations are kept in their own table, separate from event attendance.
+// Each registration covers one or more independently-priced rooms.
+const ROOM_SHARING_TYPES = {
+  single: { maxAdults: 1, rate: 5500 },
+  double: { maxAdults: 2, rate: 3750 },
+  triple: { maxAdults: 3, rate: 3000 },
+  four: { maxAdults: 4, rate: 2900 }
+};
+const CHILD_RATE_WITH_BED = 2200; // children aged 6-12
+const CHILD_RATE_WITHOUT_BED = 1800;
+const MAX_ROOM_COUNT = 20;
+const MAX_PER_ROOM_COUNT = 20;
+
+function toNonNegativeInt(value, fieldLabel, roomLabel) {
+  if (value === undefined || value === null || value === '') return { error: `${roomLabel}: ${fieldLabel} is required.` };
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 0 || n > MAX_PER_ROOM_COUNT) {
+    return { error: `${roomLabel}: ${fieldLabel} must be a whole number between 0 and ${MAX_PER_ROOM_COUNT}.` };
+  }
+  return { value: n };
+}
+
+function validateAndPriceRoom(room, index) {
+  const roomLabel = `Room ${index + 1}`;
+  if (!room || typeof room !== 'object') return { error: `${roomLabel}: invalid room details.` };
+
+  const sharingType = room.sharingType;
+  const sharing = ROOM_SHARING_TYPES[sharingType];
+  if (!sharing) return { error: `${roomLabel}: select a valid sharing type.` };
+
+  const adultsResult = toNonNegativeInt(room.adultCount, 'Number of adults', roomLabel);
+  if (adultsResult.error) return { error: adultsResult.error };
+  const adults = adultsResult.value;
+  if (adults < 1) return { error: `${roomLabel}: at least 1 adult is required.` };
+  if (adults > sharing.maxAdults) {
+    return { error: `${roomLabel}: ${sharingType} sharing allows a maximum of ${sharing.maxAdults} adult(s). Reduce the adult count or choose a different sharing type.` };
+  }
+
+  const withBedResult = toNonNegativeInt(room.childrenWithBed ?? 0, 'Children aged 6-12', roomLabel);
+  if (withBedResult.error) return { error: withBedResult.error };
+  const withoutBedResult = toNonNegativeInt(room.childrenWithoutBed ?? 0, 'Children without bed', roomLabel);
+  if (withoutBedResult.error) return { error: withoutBedResult.error };
+  const belowFiveResult = toNonNegativeInt(room.childrenBelowFive ?? 0, 'Children below 5 years', roomLabel);
+  if (belowFiveResult.error) return { error: belowFiveResult.error };
+
+  const childrenWithBed = withBedResult.value;
+  const childrenWithoutBed = withoutBedResult.value;
+  const childrenBelowFive = belowFiveResult.value;
+
+  const adultsAmount = adults * sharing.rate;
+  const childrenWithBedAmount = childrenWithBed * CHILD_RATE_WITH_BED;
+  const childrenWithoutBedAmount = childrenWithoutBed * CHILD_RATE_WITHOUT_BED;
+  const roomTotal = adultsAmount + childrenWithBedAmount + childrenWithoutBedAmount;
+
+  return {
+    value: {
+      sharingType, adultCount: adults, childrenWithBed, childrenWithoutBed, childrenBelowFive,
+      adultsAmount, childrenWithBedAmount, childrenWithoutBedAmount, roomTotal
+    }
+  };
+}
+
 app.post('/api/tour-registrations', async (req, res) => {
-  const { memberId, response, participantName, participantPhone, adultCount, roomSharingBasis, childrenIncluded, childrenWithBed, childrenWithoutBed, childrenBelowSix, specialRequirements, paymentId } = req.body || {};
-  if (!memberId || !['accepted', 'declined'].includes(response) || !participantName || !participantPhone) {
-    return res.status(400).json({ error: 'Member, participant details, and a valid tour response are required.' });
+  const { memberId, response, participantName, participantPhone, rooms, specialRequirements, paymentId } = req.body || {};
+
+  if (!memberId || typeof memberId !== 'string') {
+    return res.status(400).json({ error: 'A valid member is required.' });
+  }
+  if (!['accepted', 'declined'].includes(response)) {
+    return res.status(400).json({ error: 'A valid tour response (accepted or declined) is required.' });
+  }
+  if (!participantName || !participantName.trim() || !participantPhone || !participantPhone.trim()) {
+    return res.status(400).json({ error: 'Participant name and mobile number are required.' });
+  }
+
+  let pricedRooms = [];
+  let totalAmount = 0;
+
+  if (response === 'accepted') {
+    if (!Array.isArray(rooms) || rooms.length === 0) {
+      return res.status(400).json({ error: 'At least one room is required.' });
+    }
+    if (rooms.length > MAX_ROOM_COUNT) {
+      return res.status(400).json({ error: `A maximum of ${MAX_ROOM_COUNT} rooms is allowed per registration.` });
+    }
+    for (let i = 0; i < rooms.length; i++) {
+      const result = validateAndPriceRoom(rooms[i], i);
+      if (result.error) return res.status(400).json({ error: result.error });
+      pricedRooms.push(result.value);
+    }
+    totalAmount = pricedRooms.reduce((sum, r) => sum + r.roomTotal, 0);
+    if (totalAmount <= 0) {
+      return res.status(400).json({ error: 'The payment amount must be greater than zero.' });
+    }
+    if (!paymentId) {
+      return res.status(402).json({ error: 'Successful Razorpay payment is required before registration.' });
+    }
   }
 
   try {
     const [members] = await pool.query('SELECT id FROM members WHERE id = ? LIMIT 1', [memberId]);
     if (!members.length) return res.status(404).json({ error: 'ITLC member not found.' });
-    if (response === 'accepted' && !paymentId) {
-      return res.status(402).json({ error: 'Successful Razorpay payment is required before registration.' });
-    }
-    const adults = Math.max(1, Math.min(20, parseInt(adultCount, 10) || 1));
-    const withBed = Math.max(0, Math.min(20, parseInt(childrenWithBed, 10) || 0));
-    const withoutBed = Math.max(0, Math.min(20, parseInt(childrenWithoutBed, 10) || 0));
-    const belowSix = Math.max(0, Math.min(20, parseInt(childrenBelowSix, 10) || 0));
-    const adultRate = roomSharingBasis === '3' ? 3000 : 3750;
-    const adultsAmount = response === 'accepted' ? adults * adultRate : 0;
-    const withBedAmount = response === 'accepted' ? withBed * 2200 : 0;
-    const withoutBedAmount = response === 'accepted' ? withoutBed * 1800 : 0;
-    const totalAmount = adultsAmount + withBedAmount + withoutBedAmount;
+
     const id = uuidv4();
+    const roomsJson = JSON.stringify(pricedRooms);
     await pool.query(
       `INSERT INTO tour_registrations
-       (id, member_id, response, participant_name, participant_phone, adult_count, room_sharing_basis, children_included, children_with_bed, children_without_bed, children_below_six, special_requirements, payment_status, payment_id, adults_amount, children_with_bed_amount, children_without_bed_amount, total_amount)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE response = VALUES(response), participant_name = VALUES(participant_name), participant_phone = VALUES(participant_phone), adult_count = VALUES(adult_count), room_sharing_basis = VALUES(room_sharing_basis), children_included = VALUES(children_included), children_with_bed = VALUES(children_with_bed), children_without_bed = VALUES(children_without_bed), children_below_six = VALUES(children_below_six), special_requirements = VALUES(special_requirements), payment_status = VALUES(payment_status), payment_id = VALUES(payment_id), adults_amount = VALUES(adults_amount), children_with_bed_amount = VALUES(children_with_bed_amount), children_without_bed_amount = VALUES(children_without_bed_amount), total_amount = VALUES(total_amount), updated_at = CURRENT_TIMESTAMP`,
-      [id, memberId, response, participantName, participantPhone, adults, roomSharingBasis === '3' ? '3' : '2', childrenIncluded ? 1 : 0, withBed, withoutBed, belowSix, specialRequirements || null, response === 'accepted' ? 'paid' : 'not_required', paymentId || null, adultsAmount, withBedAmount, withoutBedAmount, totalAmount]
+       (id, member_id, response, participant_name, participant_phone, rooms_json, special_requirements, payment_status, payment_id, total_amount)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE response = VALUES(response), participant_name = VALUES(participant_name), participant_phone = VALUES(participant_phone), rooms_json = VALUES(rooms_json), special_requirements = VALUES(special_requirements), payment_status = VALUES(payment_status), payment_id = VALUES(payment_id), total_amount = VALUES(total_amount), updated_at = CURRENT_TIMESTAMP`,
+      [id, memberId, response, participantName.trim(), participantPhone.trim(), roomsJson, specialRequirements || null, response === 'accepted' ? 'paid' : 'not_required', paymentId || null, totalAmount]
     );
     const [rows] = await pool.query('SELECT * FROM tour_registrations WHERE member_id = ? LIMIT 1', [memberId]);
     return res.status(200).json(rows[0]);
