@@ -83,11 +83,12 @@ function validateAndPriceRoom(room, index) {
     return { error: `${roomLabel}: ${sharingType} sharing allows a maximum of ${sharing.maxAdults} adult(s). Reduce the adult count or choose a different sharing type.` };
   }
 
-  const withBedResult = toNonNegativeInt(room.childrenWithBed ?? 0, 'Children aged 6-12', roomLabel);
+  const emptyToZero = v => (v === '' || v === undefined || v === null ? 0 : v);
+  const withBedResult = toNonNegativeInt(emptyToZero(room.childrenWithBed), 'Children aged 6-12', roomLabel);
   if (withBedResult.error) return { error: withBedResult.error };
-  const withoutBedResult = toNonNegativeInt(room.childrenWithoutBed ?? 0, 'Children without bed', roomLabel);
+  const withoutBedResult = toNonNegativeInt(emptyToZero(room.childrenWithoutBed), 'Children without bed', roomLabel);
   if (withoutBedResult.error) return { error: withoutBedResult.error };
-  const belowFiveResult = toNonNegativeInt(room.childrenBelowFive ?? 0, 'Children below 5 years', roomLabel);
+  const belowFiveResult = toNonNegativeInt(emptyToZero(room.childrenBelowFive), 'Children below 5 years', roomLabel);
   if (belowFiveResult.error) return { error: belowFiveResult.error };
 
   const childrenWithBed = withBedResult.value;

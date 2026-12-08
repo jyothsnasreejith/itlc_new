@@ -34,6 +34,10 @@ function safeParseRooms(raw) {
   try { return JSON.parse(raw) } catch { return null }
 }
 
+function normalizeRoom(room) {
+  return { ...room, adultCount: Number(room.adultCount) || 0, childrenWithBed: Number(room.childrenWithBed) || 0, childrenWithoutBed: Number(room.childrenWithoutBed) || 0, childrenBelowFive: Number(room.childrenBelowFive) || 0 }
+}
+
 function roomCost(room) {
   const sharing = SHARING_TYPES[room.sharingType]
   if (!sharing || roomValidationError(room)) return 0
@@ -85,8 +89,15 @@ export default function TourRegistration() {
     setSaved(data)
     const rawRooms = data?.rooms_json
     const savedRooms = Array.isArray(rawRooms) ? rawRooms : (typeof rawRooms === 'string' ? safeParseRooms(rawRooms) : null)
-    const firstSaved = savedRooms && savedRooms[0]
-    if (firstSaved) {
+    const legacyRoom = (!savedRooms || !savedRooms.length) && data && data.adult_count != null ? {
+          adultCount: data.adult_count,
+          sharingType: data.room_sharing_basis === '3' ? 'triple' : (data.room_sharing_basis === '2' ? 'double' : ''),
+          childrenWithBed: data.children_with_bed ?? 0,
+          childrenWithoutBed: data.children_without_bed ?? 0,
+          childrenBelowFive: data.children_below_six ?? 0
+        } : null
+        const firstSaved = (savedRooms && savedRooms[0]) || legacyRoom
+        if (firstSaved) {
       const childrenWithBed = firstSaved.childrenWithBed ?? 0
       const childrenWithoutBed = firstSaved.childrenWithoutBed ?? 0
       const childrenBelowFive = firstSaved.childrenBelowFive ?? 0
@@ -134,8 +145,9 @@ export default function TourRegistration() {
         return
       }
       if (rooms.length === 0) throw new Error('At least one room is required.')
-      for (let i = 0; i < rooms.length; i++) {
-        const roomError = roomValidationError(rooms[i])
+      const normalizedRooms = rooms.map(normalizeRoom)
+      for (let i = 0; i < normalizedRooms.length; i++) {
+        const roomError = roomValidationError(normalizedRooms[i])
         if (roomError) throw new Error(`Room ${i + 1}: ${roomError}`)
       }
       if (totalAmount <= 0) throw new Error('The payment amount must be greater than zero.')
@@ -155,16 +167,16 @@ export default function TourRegistration() {
         checkout.open()
       })
       if (!payment?.razorpay_payment_id) throw new Error('Razorpay did not return a payment ID. Your registration was not saved.')
-      await persistRegistration(payment)
+      await persistRegistration(payment, normalizedRooms)
     } catch (err) {
       setError(err.message || 'Unable to save your response.')
     } finally { setBusy(false); setPaymentInProgress(false) }
   }
 
-  async function persistRegistration(payment) {
+  async function persistRegistration(payment, roomsForSave = rooms) {
     const result = await fetch(`${API_URL}/tour-registrations`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ memberId: member.id, response, ...form, rooms, paymentId: payment?.razorpay_payment_id || null, paymentStatus: payment ? 'paid' : 'not_required' })
+      body: JSON.stringify({ memberId: member.id, response, ...form, rooms: roomsForSave.map(normalizeRoom), paymentId: payment?.razorpay_payment_id || null, paymentStatus: payment ? 'paid' : 'not_required' })
     })
     const data = await result.json()
     if (!result.ok) throw new Error(data.error || 'Unable to save your response.')
