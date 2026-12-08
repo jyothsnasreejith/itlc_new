@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
+import rateLimit from 'express-rate-limit';
 import multer from 'multer';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -35,15 +36,28 @@ import onamRoutes from './src/routes/onamRoutes.js';
 import groupRoutes from './src/routes/groupRoutes.js';
 import eventRoutes from './src/routes/eventRoutes.js';
 import authRoutes from './src/routes/authRoutes.js';
+import staffUserRoutes from './src/routes/staffUserRoutes.js';
 import { forgotPinHandler, resetPinHandler } from './src/controllers/authController.js';
+import { verifyMemberToken, verifyStaffToken } from './src/services/authService.js';
+import { requireStaffAuth } from './src/middlewares/requireStaffAuth.js';
 import { initGroupsTables } from './src/scripts/initGroupsTable.js';
+import { initStaffTable } from './src/scripts/initStaffTable.js';
 
 app.use('/api/onam-registration', onamRoutes);
-app.use('/api/groups', groupRoutes);
-app.use('/api/events', eventRoutes);
+app.use('/api/groups', requireStaffAuth(), groupRoutes);
+app.use('/api/events', requireStaffAuth(), eventRoutes);
+app.use('/api/staff-users', staffUserRoutes);
 app.use('/api/auth', authRoutes);
-app.post('/api/functions/forgot-pin', forgotPinHandler);
-app.post('/api/functions/reset-pin', resetPinHandler);
+
+const legacyResetLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many PIN reset requests. Please try again in 15 minutes.' }
+});
+app.post('/api/functions/forgot-pin', legacyResetLimiter, forgotPinHandler);
+app.post('/api/functions/reset-pin', legacyResetLimiter, resetPinHandler);
 
 // Tour registrations are kept in their own table, separate from event attendance.
 // Each registration covers one or more independently-priced rooms.
@@ -411,82 +425,16 @@ app.post('/api/storage/upload', upload.single('file'), async (req, res) => {
   }
 });
 
-// 1b. Debug: check what profile_image values are in the DB
-app.get('/api/debug-images', async (req, res) => {
-  try {
-    const conn = await pool.getConnection();
-    const [rows] = await conn.query(
-      `SELECT id, full_name, profile_image FROM members ORDER BY full_name LIMIT 20`
-    );
-    const files = fs.existsSync(uploadsDir) ? fs.readdirSync(uploadsDir) : [];
-    conn.release();
-    return res.json({
-      uploadsCount: files.length,
-      uploadFiles: files.slice(0, 10),
-      members: rows.map(r => ({
-        id: r.id,
-        name: r.full_name,
-        profile_image: r.profile_image
-      }))
-    });
-  } catch (err) {
-    return res.status(500).json({ error: err.message });
-  }
-});
-
-// 1c. Repair: scan uploads dir and set profile_image for all matching members
-app.post('/api/repair-images', async (req, res) => {
-  try {
-    const conn = await pool.getConnection();
-    const files = fs.existsSync(uploadsDir) ? fs.readdirSync(uploadsDir) : [];
-    const appUrl = process.env.APP_URL || `http://localhost:${PORT}`;
-
-    // Each file is named: <uuid>-<timestamp>.<ext>
-    // UUID is exactly 36 chars: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-    let updated = 0;
-    for (const file of files) {
-      // Extract UUID: first 36 characters
-      const possibleUuid = file.slice(0, 36);
-      // Validate it looks like a UUID
-      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(possibleUuid)) continue;
-
-      const photoUrl = `${appUrl}/uploads/${file}`;
-      const [result] = await conn.query(
-        `UPDATE members SET profile_image = ? WHERE id = ? AND (profile_image IS NULL OR profile_image = '' OR profile_image NOT LIKE '%localhost%')`,
-        [photoUrl, possibleUuid]
-      );
-      if (result.affectedRows > 0) updated++;
-    }
-
-    // Also update members that already have a localhost URL (in case port changed)
-    const [allFiles] = await conn.query(`SELECT id, profile_image FROM members WHERE profile_image IS NOT NULL`);
-    let repointed = 0;
-    for (const row of allFiles) {
-      if (row.profile_image && row.profile_image.includes('/uploads/')) {
-        const filename = row.profile_image.split('/uploads/').pop();
-        if (files.includes(filename)) {
-          const correctUrl = `${appUrl}/uploads/${filename}`;
-          if (row.profile_image !== correctUrl) {
-            await conn.query(`UPDATE members SET profile_image = ? WHERE id = ?`, [correctUrl, row.id]);
-            repointed++;
-          }
-        }
-      }
-    }
-
-    conn.release();
-    return res.json({ success: true, newlyMapped: updated, repointed, totalFiles: files.length });
-  } catch (err) {
-    return res.status(500).json({ error: err.message });
-  }
-});
+// Debug/repair-images maintenance endpoints removed: unauthenticated read/write
+// of member profile_image data with no admin check (see security audit finding
+// itlc-unauth-debug-repair-images-v1). Not referenced by the frontend.
 
 // 2. Mock Edge Function: forgot-pin
 app.post('/api/functions/forgot-pin', forgotPinHandler);
 
 
 // 3. Mock Edge Function: send-event-invites
-app.post('/api/functions/send-event-invites', async (req, res) => {
+app.post('/api/functions/send-event-invites', requireStaffAuth(), async (req, res) => {
   try {
     const { eventId, chapter, targetEmail, targetPhone, groupId } = req.body;
 
@@ -606,12 +554,102 @@ app.post('/api/functions/send-event-invites', async (req, res) => {
   }
 });
 
+// Allowlist of real tables this endpoint is permitted to touch.
+const ALLOWED_TABLES = new Set([
+  'members', 'events', 'event_registrations', 'tour_registrations',
+  'event_attendance', 'member_edit_history', 'event_counters',
+  'app_settings', 'app_counters', 'member_groups', 'group_members'
+]);
+
+// Only plain alphanumeric/underscore identifiers are ever allowed as SQL identifiers.
+function isSafeIdentifier(name) {
+  return typeof name === 'string' && /^[A-Za-z0-9_]+$/.test(name);
+}
+
 // 4. Centralized Query Execution Endpoint (Translates Supabase JS query syntax to MySQL queries)
 app.post('/api/query', async (req, res) => {
   const { table, action, select, filters, limit, order, range, data, onConflict, single, maybeSingle, countOnly } = req.body;
 
   if (!table) {
     return res.status(400).json({ error: 'Table is required' });
+  }
+  if (!isSafeIdentifier(table) || !ALLOWED_TABLES.has(table)) {
+    return res.status(400).json({ error: 'Unknown or invalid table' });
+  }
+  if (filters && Array.isArray(filters)) {
+    for (const filter of filters) {
+      if (filter && filter.column !== undefined && !isSafeIdentifier(filter.column)) {
+        return res.status(400).json({ error: 'Invalid filter column' });
+      }
+    }
+  }
+  if (order && order.column !== undefined && !isSafeIdentifier(order.column)) {
+    return res.status(400).json({ error: 'Invalid order column' });
+  }
+  if (data !== undefined) {
+    const dataRows = Array.isArray(data) ? data : [data];
+    for (const row of dataRows) {
+      if (row && typeof row === 'object') {
+        for (const key of Object.keys(row)) {
+          if (!isSafeIdentifier(key)) {
+            return res.status(400).json({ error: `Invalid field name: ${key}` });
+          }
+        }
+      }
+    }
+  }
+
+  // Admin-only tables: events (create/edit, not registrations) and app_settings
+  // (site config/logo) are only ever written from admin pages — require a valid
+  // staff token for any write. Confirmed via frontend audit: no member-facing page
+  // writes to either table.
+  const ADMIN_ONLY_WRITE_TABLES = new Set(['events', 'app_settings']);
+  if (ADMIN_ONLY_WRITE_TABLES.has(table) && (action === 'insert' || action === 'update' || action === 'delete' || action === 'upsert')) {
+    const authHeader = req.headers['authorization'] || '';
+    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+    const staff = verifyStaffToken(bearerToken);
+    if (!staff) {
+      return res.status(401).json({ error: 'Staff authentication required to modify this resource' });
+    }
+  }
+
+  // event_registrations: members/guests only ever INSERT their own registration
+  // (confirmed via frontend audit — no member page updates an existing row).
+  // The only UPDATE call site is the admin approve/reject action, so UPDATE on this
+  // table requires a staff token; INSERT stays open for public/member registration.
+  if (table === 'event_registrations' && action === 'update') {
+    const authHeader = req.headers['authorization'] || '';
+    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+    const staff = verifyStaffToken(bearerToken);
+    if (!staff) {
+      return res.status(401).json({ error: 'Staff authentication required to modify this resource' });
+    }
+  }
+
+  // Ownership check: if a member session token is presented, a write to the members
+  // table must target that member's own row, unless the caller is an authenticated
+  // staff member (admin/event manager), who may act on any member row.
+  // (No token at all => behavior unchanged from before, so legacy no-auth admin flows
+  // keep working during migration; closes the specific case of a logged-in member
+  // editing/deleting a *different* member's row.)
+  if (table === 'members' && (action === 'update' || action === 'delete')) {
+    const authHeader = req.headers['authorization'] || '';
+    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+    if (bearerToken) {
+      const staff = verifyStaffToken(bearerToken);
+      if (!staff) {
+        const callerMemberId = verifyMemberToken(bearerToken);
+        if (!callerMemberId) {
+          return res.status(401).json({ error: 'Invalid or expired session token' });
+        }
+        const targetsOwnRow = Array.isArray(filters) && filters.some(
+          f => f && f.type === 'eq' && f.column === 'id' && f.value === callerMemberId
+        );
+        if (!targetsOwnRow) {
+          return res.status(403).json({ error: 'You can only modify your own member profile' });
+        }
+      }
+    }
   }
 
   try {
@@ -936,7 +974,18 @@ app.post('/api/query', async (req, res) => {
           const values = Object.values(row);
 
           sql = `INSERT INTO \`${table}\` (${columns}) VALUES (${placeholders})`;
-          await connection.query(sql, values);
+          try {
+            await connection.query(sql, values);
+          } catch (insertErr) {
+            // DB unique constraint is the real source of truth for duplicates (closes the
+            // race window the pre-check above cannot fully cover under concurrent requests).
+            if (insertErr.code === 'ER_DUP_ENTRY' && table === 'members') {
+              return res.status(409).json({
+                error: 'A member profile already exists with this phone number or email. Please verify your existing profile instead.'
+              });
+            }
+            throw insertErr;
+          }
 
           // Retrieve inserted row to return
           const [inserted] = await connection.query(`SELECT * FROM \`${table}\` WHERE id = ? LIMIT 1`, [row.id]);
@@ -1191,7 +1240,7 @@ app.get('/api/linkedin/callback', async (req, res) => {
               urn: ${JSON.stringify(urn)},
               name: ${JSON.stringify(name)}
             }
-          }, '*');
+          }, ${JSON.stringify(process.env.APP_URL || 'http://localhost:5173')});
           window.close();
         </script>
       </body>
@@ -1506,6 +1555,7 @@ async function repairProfileImages() {
 app.listen(PORT, async () => {
   console.log(`ITLC Backend Server running on port ${PORT}`);
   await initGroupsTables();
+  await initStaffTable();
   if (!isServerless) {
     await repairProfileImages();
   } else {

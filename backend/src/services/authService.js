@@ -1,4 +1,43 @@
+import jwt from 'jsonwebtoken';
 import { memberRepository } from '../repositories/memberRepository.js';
+import { staffRepository } from '../repositories/staffRepository.js';
+
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) {
+  console.warn('⚠️ JWT_SECRET is not set. Session tokens will not be issued; set JWT_SECRET in backend/.env.');
+}
+
+export function signMemberToken(memberId) {
+  if (!JWT_SECRET) return null;
+  return jwt.sign({ memberId }, JWT_SECRET, { expiresIn: '7d' });
+}
+
+export function verifyMemberToken(token) {
+  if (!JWT_SECRET || !token) return null;
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    return decoded.memberId || null;
+  } catch {
+    return null;
+  }
+}
+
+export function signStaffToken(staff) {
+  if (!JWT_SECRET) return null;
+  return jwt.sign({ staffId: staff.id, role: staff.role, username: staff.username }, JWT_SECRET, { expiresIn: '1d' });
+}
+
+// Returns { staffId, role, username } for a valid staff token, else null.
+export function verifyStaffToken(token) {
+  if (!JWT_SECRET || !token) return null;
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    if (!decoded.staffId) return null;
+    return { staffId: decoded.staffId, role: decoded.role, username: decoded.username };
+  } catch {
+    return null;
+  }
+}
 
 export const authService = {
   async requestPinReset(phoneNumber) {
@@ -148,7 +187,28 @@ export const authService = {
     return {
       success: true,
       message: 'Login successful',
-      member: m
+      member: m,
+      token: signMemberToken(m.id)
+    };
+  },
+
+  async staffLogin({ username, password }) {
+    if (!username || !password) {
+      const err = new Error('Username and password are required');
+      err.statusCode = 400;
+      throw err;
+    }
+    const staff = await staffRepository.verifyPassword(username.trim(), password);
+    if (!staff) {
+      const err = new Error('Invalid username or password');
+      err.statusCode = 401;
+      throw err;
+    }
+    return {
+      success: true,
+      message: 'Login successful',
+      staff,
+      token: signStaffToken(staff)
     };
   }
 };

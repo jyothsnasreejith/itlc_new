@@ -73,6 +73,7 @@ export default function EventManagerDashboard() {
 
   function handleLogout() {
     localStorage.removeItem('user')
+    localStorage.removeItem('authToken')
     navigate('/login')
   }
 

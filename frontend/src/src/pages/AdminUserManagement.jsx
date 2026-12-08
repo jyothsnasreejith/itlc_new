@@ -2,6 +2,13 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import BottomNav from '../components/BottomNav'
 
+const API_URL = (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_URL) || 'http://localhost:5000/api'
+
+function authHeaders(extra = {}) {
+  const token = localStorage.getItem('authToken')
+  return { ...extra, ...(token ? { 'Authorization': `Bearer ${token}` } : {}) }
+}
+
 export default function AdminUserManagement() {
   const navigate = useNavigate()
   const [users, setUsers] = useState([])
@@ -32,91 +39,78 @@ export default function AdminUserManagement() {
     loadUsers()
   }, [navigate])
 
-  function loadUsers() {
-    // Load users from localStorage
-    const savedUsers = localStorage.getItem('systemUsers')
-    if (savedUsers) {
-      setUsers(JSON.parse(savedUsers))
-    } else {
-      // Initialize with default users
-      const defaultUsers = [
-        { id: 1, username: 'admin', password: 'admin123', role: 'admin', name: 'Administrator', created_at: new Date().toISOString() },
-        { id: 2, username: 'manager', password: 'manager123', role: 'event_manager', name: 'Event Manager', created_at: new Date().toISOString() }
-      ]
-      setUsers(defaultUsers)
-      localStorage.setItem('systemUsers', JSON.stringify(defaultUsers))
+  async function loadUsers() {
+    try {
+      const response = await fetch(`${API_URL}/staff-users`, { headers: authHeaders() })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Failed to load users')
+      setUsers(data)
+    } catch (err) {
+      setError(err.message || 'Failed to load users')
     }
   }
 
-  function handleCreateUser(e) {
+  async function handleCreateUser(e) {
     e.preventDefault()
     setError('')
     setSuccess('')
 
-    // Validate
-    if (!newUser.username || !newUser.password || !newUser.name) {
+    if (!newUser.username || !newUser.name || (!editingUser && !newUser.password)) {
       setError('All fields are required')
       return
     }
-
     if (newUser.username.length < 3) {
       setError('Username must be at least 3 characters')
       return
     }
-
-    if (newUser.password.length < 6) {
+    if (newUser.password && newUser.password.length < 6) {
       setError('Password must be at least 6 characters')
       return
     }
 
-    // Check if username already exists (case-insensitive)
-    const usernameExists = users.some(
-      u => u.username.toLowerCase() === newUser.username.toLowerCase() && 
-           (!editingUser || u.id !== editingUser.id)
-    )
-    
-    if (usernameExists) {
-      setError('Username already exists')
-      return
-    }
-
-    if (editingUser) {
-      // Update existing user
-      const updatedUsers = users.map(u => 
-        u.id === editingUser.id 
-          ? { ...u, ...newUser, username: newUser.username.toLowerCase(), updated_at: new Date().toISOString() }
-          : u
-      )
-      setUsers(updatedUsers)
-      localStorage.setItem('systemUsers', JSON.stringify(updatedUsers))
-      setSuccess('User updated successfully!')
-    } else {
-      // Create new user
-      const user = {
-        id: Date.now(),
-        ...newUser,
-        username: newUser.username.toLowerCase(),
-        created_at: new Date().toISOString()
+    try {
+      if (editingUser) {
+        const payload = { username: newUser.username.toLowerCase(), role: newUser.role, name: newUser.name }
+        if (newUser.password) payload.password = newUser.password
+        const response = await fetch(`${API_URL}/staff-users/${editingUser.id}`, {
+          method: 'PUT',
+          headers: authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify(payload)
+        })
+        const data = await response.json()
+        if (!response.ok) throw new Error(data.error || 'Failed to update user')
+        setSuccess('User updated successfully!')
+      } else {
+        const response = await fetch(`${API_URL}/staff-users`, {
+          method: 'POST',
+          headers: authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            username: newUser.username.toLowerCase(),
+            password: newUser.password,
+            role: newUser.role,
+            name: newUser.name
+          })
+        })
+        const data = await response.json()
+        if (!response.ok) throw new Error(data.error || 'Failed to create user')
+        setSuccess('User created successfully!')
       }
-      const updatedUsers = [...users, user]
-      setUsers(updatedUsers)
-      localStorage.setItem('systemUsers', JSON.stringify(updatedUsers))
-      setSuccess('User created successfully!')
-    }
 
-    // Reset form
-    setNewUser({ username: '', password: '', role: 'event_manager', name: '' })
-    setShowModal(false)
-    setEditingUser(null)
-    
-    setTimeout(() => setSuccess(''), 3000)
+      await loadUsers()
+      setNewUser({ username: '', password: '', role: 'event_manager', name: '' })
+      setShowModal(false)
+      setEditingUser(null)
+      setTimeout(() => setSuccess(''), 3000)
+    } catch (err) {
+      setError(err.message || 'Failed to save user')
+    }
   }
 
   function handleEditUser(user) {
     setEditingUser(user)
     setNewUser({
       username: user.username,
-      password: user.password,
+      password: '',
       role: user.role,
       name: user.name
     })
@@ -124,14 +118,22 @@ export default function AdminUserManagement() {
     setError('')
   }
 
-  function handleDeleteUser(userId) {
+  async function handleDeleteUser(userId) {
     if (!confirm('Are you sure you want to delete this user?')) return
-    
-    const updatedUsers = users.filter(u => u.id !== userId)
-    setUsers(updatedUsers)
-    localStorage.setItem('systemUsers', JSON.stringify(updatedUsers))
-    setSuccess('User deleted successfully!')
-    setTimeout(() => setSuccess(''), 3000)
+
+    try {
+      const response = await fetch(`${API_URL}/staff-users/${userId}`, {
+        method: 'DELETE',
+        headers: authHeaders()
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Failed to delete user')
+      await loadUsers()
+      setSuccess('User deleted successfully!')
+      setTimeout(() => setSuccess(''), 3000)
+    } catch (err) {
+      setError(err.message || 'Failed to delete user')
+    }
   }
 
   function closeModal() {
@@ -294,18 +296,18 @@ export default function AdminUserManagement() {
 
               <div>
                 <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">
-                  Password *
+                  Password{editingUser ? '' : ' *'}
                 </label>
                 <input
                   type="password"
                   value={newUser.password}
                   onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
                   className="w-full px-4 py-3 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary"
-                  placeholder="Enter password"
-                  required
+                  placeholder={editingUser ? 'Leave blank to keep current password' : 'Enter password'}
+                  required={!editingUser}
                 />
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  Minimum 6 characters
+                  Minimum 6 characters{editingUser ? ' (leave blank to keep current)' : ''}
                 </p>
               </div>
 

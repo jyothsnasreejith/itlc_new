@@ -140,6 +140,7 @@ export default function Dashboard() {
 
   function handleLogout() {
     localStorage.removeItem('user')
+    localStorage.removeItem('authToken')
     navigate('/login')
   }
 

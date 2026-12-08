@@ -180,10 +180,12 @@ class QueryBuilder {
   }
 
   async execute() {
+    const authToken = typeof localStorage !== 'undefined' ? localStorage.getItem('authToken') : null
     const response = await fetch(`${API_URL}/query`, {
       method: 'POST',
       headers: {
-        'Content-Type': 'application/json'
+        'Content-Type': 'application/json',
+        ...(authToken ? { 'Authorization': `Bearer ${authToken}` } : {})
       },
       body: JSON.stringify({
         table: this.table,
@@ -254,10 +256,12 @@ const storageMock = {
 const functionsMock = {
   invoke: async (functionName, { body } = {}) => {
     try {
+      const authToken = typeof localStorage !== 'undefined' ? localStorage.getItem('authToken') : null
       const response = await fetch(`${API_URL}/functions/${functionName}`, {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
+          ...(authToken ? { 'Authorization': `Bearer ${authToken}` } : {})
         },
         body: JSON.stringify(body)
       });

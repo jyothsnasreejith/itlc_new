@@ -1,10 +1,15 @@
-const API_URL = (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_URL) 
+const API_URL = (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_URL)
   || (typeof process !== 'undefined' && process.env && process.env.VITE_API_URL)
   || 'http://localhost:5000/api';
 
+function authHeaders(extra = {}) {
+  const token = localStorage.getItem('authToken')
+  return { ...extra, ...(token ? { 'Authorization': `Bearer ${token}` } : {}) }
+}
+
 export const groupService = {
   async getGroups() {
-    const response = await fetch(`${API_URL}/groups`);
+    const response = await fetch(`${API_URL}/groups`, { headers: authHeaders() });
     if (!response.ok) {
       const err = await response.json().catch(() => ({}));
       throw new Error(err.error || 'Failed to fetch groups');
@@ -13,7 +18,7 @@ export const groupService = {
   },
 
   async getGroupById(id) {
-    const response = await fetch(`${API_URL}/groups/${id}`);
+    const response = await fetch(`${API_URL}/groups/${id}`, { headers: authHeaders() });
     if (!response.ok) {
       const err = await response.json().catch(() => ({}));
       throw new Error(err.error || 'Failed to fetch group details');
@@ -24,7 +29,7 @@ export const groupService = {
   async createGroup({ name, description, color }) {
     const response = await fetch(`${API_URL}/groups`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ name, description, color })
     });
     if (!response.ok) {
@@ -37,7 +42,7 @@ export const groupService = {
   async updateGroup(id, { name, description, color }) {
     const response = await fetch(`${API_URL}/groups/${id}`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ name, description, color })
     });
     if (!response.ok) {
@@ -49,7 +54,8 @@ export const groupService = {
 
   async deleteGroup(id) {
     const response = await fetch(`${API_URL}/groups/${id}`, {
-      method: 'DELETE'
+      method: 'DELETE',
+      headers: authHeaders()
     });
     if (!response.ok) {
       const err = await response.json().catch(() => ({}));
@@ -59,7 +65,7 @@ export const groupService = {
   },
 
   async getGroupMembers(groupId) {
-    const response = await fetch(`${API_URL}/groups/${groupId}/members`);
+    const response = await fetch(`${API_URL}/groups/${groupId}/members`, { headers: authHeaders() });
     if (!response.ok) {
       const err = await response.json().catch(() => ({}));
       throw new Error(err.error || 'Failed to fetch group members');
@@ -70,7 +76,7 @@ export const groupService = {
   async addMembersToGroup(groupId, memberIds = []) {
     const response = await fetch(`${API_URL}/groups/${groupId}/members`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ memberIds })
     });
     if (!response.ok) {
@@ -82,7 +88,8 @@ export const groupService = {
 
   async removeMemberFromGroup(groupId, memberId) {
     const response = await fetch(`${API_URL}/groups/${groupId}/members/${memberId}`, {
-      method: 'DELETE'
+      method: 'DELETE',
+      headers: authHeaders()
     });
     if (!response.ok) {
       const err = await response.json().catch(() => ({}));
@@ -96,7 +103,7 @@ export const groupService = {
     if (search) params.append('search', search);
     if (chapter) params.append('chapter', chapter);
 
-    const response = await fetch(`${API_URL}/groups/${groupId}/available-members?${params.toString()}`);
+    const response = await fetch(`${API_URL}/groups/${groupId}/available-members?${params.toString()}`, { headers: authHeaders() });
     if (!response.ok) {
       const err = await response.json().catch(() => ({}));
       throw new Error(err.error || 'Failed to fetch available members');

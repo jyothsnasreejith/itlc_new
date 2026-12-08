@@ -26,19 +26,9 @@ export default function Login() {
     // Load custom logo from localStorage
     const savedLogo = localStorage.getItem('customLogo')
     if (savedLogo) setCustomLogo(savedLogo)
-
-    // Initialize default staff users if not exists
-    const savedUsers = localStorage.getItem('systemUsers')
-    if (!savedUsers) {
-      const defaultUsers = [
-        { id: 1, username: 'admin', password: 'admin123', role: 'admin', name: 'Administrator', created_at: new Date().toISOString() },
-        { id: 2, username: 'manager', password: 'manager123', role: 'event_manager', name: 'Event Manager', created_at: new Date().toISOString() }
-      ]
-      localStorage.setItem('systemUsers', JSON.stringify(defaultUsers))
-    }
   }, [])
 
-  // 1. Staff / Admin Login Handler
+  // 1. Staff / Admin Login Handler — verified against the backend, not localStorage.
   async function handleStaffLogin(e) {
     e.preventDefault()
     setError('')
@@ -46,28 +36,34 @@ export default function Login() {
     setLoading(true)
 
     try {
-      await new Promise(resolve => setTimeout(resolve, 350))
-      const savedUsers = localStorage.getItem('systemUsers')
-      const users = savedUsers ? JSON.parse(savedUsers) : []
+      const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/auth/staff-login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: staffCredentials.username.trim(),
+          password: staffCredentials.password
+        })
+      })
+      const result = await response.json()
 
-      const user = users.find(
-        u => u.username.toLowerCase() === staffCredentials.username.toLowerCase() && u.password === staffCredentials.password
-      )
-
-      if (user) {
+      if (response.ok && result.success) {
         localStorage.setItem('user', JSON.stringify({
-          username: user.username,
-          role: user.role,
-          name: user.name
+          id: result.staff.id,
+          username: result.staff.username,
+          role: result.staff.role,
+          name: result.staff.name
         }))
+        if (result.token) {
+          localStorage.setItem('authToken', result.token)
+        }
 
-        if (user.role === 'admin') {
+        if (result.staff.role === 'admin') {
           navigate('/admin/dashboard')
-        } else if (user.role === 'event_manager') {
+        } else {
           navigate('/manager/dashboard')
         }
       } else {
-        setError('Invalid username or password')
+        setError(result.error || 'Invalid username or password')
       }
     } catch (err) {
       setError('Staff login failed. Please try again.')
@@ -116,6 +112,9 @@ export default function Login() {
           profile_image: result.member.profile_image,
           membership_tier: result.member.membership_tier
         }))
+        if (result.token) {
+          localStorage.setItem('authToken', result.token)
+        }
 
         // Route to Member Dashboard
         navigate('/member/dashboard')

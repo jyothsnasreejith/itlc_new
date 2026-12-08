@@ -29,3 +29,13 @@ export async function memberLoginHandler(req, res, next) {
     next(err);
   }
 }
+
+export async function staffLoginHandler(req, res, next) {
+  try {
+    const { username, password } = req.body;
+    const result = await authService.staffLogin({ username, password });
+    return res.status(200).json(result);
+  } catch (err) {
+    next(err);
+  }
+}

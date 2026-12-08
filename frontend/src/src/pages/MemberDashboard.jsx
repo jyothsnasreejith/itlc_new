@@ -109,6 +109,7 @@ export default function MemberDashboard() {
 
   function handleLogout() {
     localStorage.removeItem('user')
+    localStorage.removeItem('authToken')
     navigate('/login')
   }
 
