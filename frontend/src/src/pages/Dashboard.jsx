@@ -294,6 +294,13 @@ export default function Dashboard() {
               <span className="material-symbols-outlined text-3xl text-amber-500">casino</span>
               <span className="text-sm font-semibold">Lucky Draw</span>
             </button>
+            <button
+              onClick={() => navigate('/admin/tour-registrations')}
+              className="bg-white dark:bg-slate-800 text-slate-900 dark:text-white rounded-xl p-4 flex flex-col items-center justify-center gap-2 border border-slate-200 dark:border-slate-700 hover:border-primary transition-colors"
+            >
+              <span className="material-symbols-outlined text-3xl text-emerald-600">luggage</span>
+              <span className="text-sm font-semibold">Tour Registrations</span>
+            </button>
           </div>
         </section>
 

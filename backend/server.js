@@ -81,7 +81,56 @@ function toNonNegativeInt(value, fieldLabel, roomLabel) {
   return { value: n };
 }
 
-function validateAndPriceRoom(room, index) {
+const OCCUPANT_TYPES = ['adult', 'child_with_bed', 'child_without_bed', 'child_below6'];
+const MAX_OCCUPANT_NAME_LENGTH = 120;
+const MAX_FAMILY_OCCUPANTS = 5;
+
+function validateOccupants(room, index, expectedFirstName) {
+  const roomLabel = `Room ${index + 1}`;
+  const shareMode = room.shareMode === 'members' ? 'members' : 'family';
+  const occupants = room.occupants;
+  if (!Array.isArray(occupants) || occupants.length === 0) {
+    return { error: `${roomLabel}: at least one occupant is required.` };
+  }
+  if (occupants.length > MAX_PER_ROOM_COUNT) {
+    return { error: `${roomLabel}: too many occupants.` };
+  }
+  if (shareMode === 'family' && occupants.length > MAX_FAMILY_OCCUPANTS) {
+    return { error: `${roomLabel}: a maximum of ${MAX_FAMILY_OCCUPANTS} persons (including children) is allowed per room.` };
+  }
+
+  const counts = { adult: 0, child_with_bed: 0, child_without_bed: 0, child_below6: 0 };
+  const cleanOccupants = [];
+  for (let i = 0; i < occupants.length; i++) {
+    const occupant = occupants[i];
+    const occupantLabel = `${roomLabel}, occupant ${i + 1}`;
+    if (!occupant || typeof occupant !== 'object') return { error: `${occupantLabel}: invalid details.` };
+    const name = typeof occupant.name === 'string' ? occupant.name.trim() : '';
+    if (!name || name.length > MAX_OCCUPANT_NAME_LENGTH) return { error: `${occupantLabel}: a valid name is required.` };
+    const type = OCCUPANT_TYPES.includes(occupant.type) ? occupant.type : null;
+    if (!type) return { error: `${occupantLabel}: select a valid occupant type.` };
+    if (shareMode === 'members' && type !== 'adult') return { error: `${occupantLabel}: only adults can share a room under this option.` };
+
+    let mobileNumber = null;
+    if (shareMode === 'members' && i > 0) {
+      const digits = typeof occupant.mobileNumber === 'string' ? occupant.mobileNumber.replace(/\D/g, '') : '';
+      if (digits.length < 10) return { error: `${occupantLabel}: a valid registered ITLC mobile number is required.` };
+      mobileNumber = digits.slice(-10);
+    }
+
+    if (i === 0) {
+      if (expectedFirstName && name !== expectedFirstName.trim()) return { error: `${roomLabel}: the first occupant must be you.` };
+      if (type !== 'adult') return { error: `${roomLabel}: the first occupant must be an adult.` };
+    }
+
+    counts[type] += 1;
+    cleanOccupants.push({ name, type, ...(mobileNumber ? { mobileNumber } : {}) });
+  }
+
+  return { value: { shareMode, occupants: cleanOccupants, counts } };
+}
+
+function validateAndPriceRoom(room, index, expectedFirstName) {
   const roomLabel = `Room ${index + 1}`;
   if (!room || typeof room !== 'object') return { error: `${roomLabel}: invalid room details.` };
 
@@ -89,25 +138,19 @@ function validateAndPriceRoom(room, index) {
   const sharing = ROOM_SHARING_TYPES[sharingType];
   if (!sharing) return { error: `${roomLabel}: select a valid sharing type.` };
 
-  const adultsResult = toNonNegativeInt(room.adultCount, 'Number of adults', roomLabel);
-  if (adultsResult.error) return { error: adultsResult.error };
-  const adults = adultsResult.value;
+  const occupantsResult = validateOccupants(room, index, expectedFirstName);
+  if (occupantsResult.error) return { error: occupantsResult.error };
+  const { shareMode, occupants, counts } = occupantsResult.value;
+
+  const adults = counts.adult;
   if (adults < 1) return { error: `${roomLabel}: at least 1 adult is required.` };
   if (adults > sharing.maxAdults) {
     return { error: `${roomLabel}: ${sharingType} sharing allows a maximum of ${sharing.maxAdults} adult(s). Reduce the adult count or choose a different sharing type.` };
   }
 
-  const emptyToZero = v => (v === '' || v === undefined || v === null ? 0 : v);
-  const withBedResult = toNonNegativeInt(emptyToZero(room.childrenWithBed), 'Children aged 6-12', roomLabel);
-  if (withBedResult.error) return { error: withBedResult.error };
-  const withoutBedResult = toNonNegativeInt(emptyToZero(room.childrenWithoutBed), 'Children without bed', roomLabel);
-  if (withoutBedResult.error) return { error: withoutBedResult.error };
-  const belowFiveResult = toNonNegativeInt(emptyToZero(room.childrenBelowFive), 'Children below 5 years', roomLabel);
-  if (belowFiveResult.error) return { error: belowFiveResult.error };
-
-  const childrenWithBed = withBedResult.value;
-  const childrenWithoutBed = withoutBedResult.value;
-  const childrenBelowFive = belowFiveResult.value;
+  const childrenWithBed = counts.child_with_bed;
+  const childrenWithoutBed = counts.child_without_bed;
+  const childrenBelowFive = counts.child_below6;
 
   const adultsAmount = adults * sharing.rate;
   const childrenWithBedAmount = childrenWithBed * CHILD_RATE_WITH_BED;
@@ -116,16 +159,22 @@ function validateAndPriceRoom(room, index) {
 
   return {
     value: {
-      sharingType, adultCount: adults, childrenWithBed, childrenWithoutBed, childrenBelowFive,
+      sharingType, shareMode, occupants, adultCount: adults, childrenWithBed, childrenWithoutBed, childrenBelowFive,
       adultsAmount, childrenWithBedAmount, childrenWithoutBedAmount, roomTotal
     }
   };
 }
 
-app.post('/api/tour-registrations', async (req, res) => {
-  const { memberId, response, participantName, participantPhone, rooms, specialRequirements, paymentId } = req.body || {};
+function toPositiveAge(value) {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 && n < 120 ? n : null;
+}
 
-  if (!memberId || typeof memberId !== 'string') {
+app.post('/api/tour-registrations', async (req, res) => {
+  const { memberId, isGuest, guestAge, guestCompany, guestDesignation, response, participantName, participantPhone, rooms, specialRequirements, paymentId } = req.body || {};
+
+  const guest = isGuest === true;
+  if (!guest && (!memberId || typeof memberId !== 'string')) {
     return res.status(400).json({ error: 'A valid member is required.' });
   }
   if (!['accepted', 'declined'].includes(response)) {
@@ -133,6 +182,14 @@ app.post('/api/tour-registrations', async (req, res) => {
   }
   if (!participantName || !participantName.trim() || !participantPhone || !participantPhone.trim()) {
     return res.status(400).json({ error: 'Participant name and mobile number are required.' });
+  }
+
+  let age = null;
+  if (guest) {
+    age = toPositiveAge(guestAge);
+    if (!age) return res.status(400).json({ error: 'A valid age is required.' });
+    if (!guestCompany || !guestCompany.trim()) return res.status(400).json({ error: 'Company is required.' });
+    if (!guestDesignation || !guestDesignation.trim()) return res.status(400).json({ error: 'Designation is required.' });
   }
 
   let pricedRooms = [];
@@ -146,7 +203,7 @@ app.post('/api/tour-registrations', async (req, res) => {
       return res.status(400).json({ error: `A maximum of ${MAX_ROOM_COUNT} rooms is allowed per registration.` });
     }
     for (let i = 0; i < rooms.length; i++) {
-      const result = validateAndPriceRoom(rooms[i], i);
+      const result = validateAndPriceRoom(rooms[i], i, i === 0 ? participantName : undefined);
       if (result.error) return res.status(400).json({ error: result.error });
       pricedRooms.push(result.value);
     }
@@ -154,23 +211,53 @@ app.post('/api/tour-registrations', async (req, res) => {
     if (totalAmount <= 0) {
       return res.status(400).json({ error: 'The payment amount must be greater than zero.' });
     }
-    if (!paymentId) {
+    if (!paymentId && process.env.NODE_ENV === 'production') {
       return res.status(402).json({ error: 'Successful Razorpay payment is required before registration.' });
+    }
+
+    for (let i = 0; i < pricedRooms.length; i++) {
+      const room = pricedRooms[i];
+      if (room.shareMode !== 'members') continue;
+      for (let j = 1; j < room.occupants.length; j++) {
+        const occupant = room.occupants[j];
+        const [found] = await pool.query(
+          'SELECT id FROM members WHERE phone_number LIKE ? OR professional_phone LIKE ? OR personal_phone LIKE ? LIMIT 1',
+          [`%${occupant.mobileNumber}`, `%${occupant.mobileNumber}`, `%${occupant.mobileNumber}`]
+        );
+        if (!found.length) {
+          return res.status(400).json({ error: `Room ${i + 1}, occupant ${j + 1}: no ITLC member was found with that mobile number.` });
+        }
+      }
     }
   }
 
   try {
-    const [members] = await pool.query('SELECT id FROM members WHERE id = ? LIMIT 1', [memberId]);
-    if (!members.length) return res.status(404).json({ error: 'ITLC member not found.' });
+    if (!guest) {
+      const [members] = await pool.query('SELECT id FROM members WHERE id = ? LIMIT 1', [memberId]);
+      if (!members.length) return res.status(404).json({ error: 'ITLC member not found.' });
+    }
 
-    const id = uuidv4();
+    const id = guest ? uuidv4() : undefined;
     const roomsJson = JSON.stringify(pricedRooms);
+
+    if (guest) {
+      await pool.query(
+        `INSERT INTO tour_registrations
+         (id, member_id, is_guest, guest_age, guest_company, guest_designation, response, participant_name, participant_phone, rooms_json, special_requirements, payment_status, payment_id, total_amount)
+         VALUES (?, NULL, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, age, guestCompany.trim(), guestDesignation.trim(), response, participantName.trim(), participantPhone.trim(), roomsJson, specialRequirements || null, response === 'accepted' ? 'paid' : 'not_required', paymentId || null, totalAmount]
+      );
+      const [rows] = await pool.query('SELECT * FROM tour_registrations WHERE id = ? LIMIT 1', [id]);
+      return res.status(200).json(rows[0]);
+    }
+
+    const memberRowId = uuidv4();
     await pool.query(
       `INSERT INTO tour_registrations
        (id, member_id, response, participant_name, participant_phone, rooms_json, special_requirements, payment_status, payment_id, total_amount)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE response = VALUES(response), participant_name = VALUES(participant_name), participant_phone = VALUES(participant_phone), rooms_json = VALUES(rooms_json), special_requirements = VALUES(special_requirements), payment_status = VALUES(payment_status), payment_id = VALUES(payment_id), total_amount = VALUES(total_amount), updated_at = CURRENT_TIMESTAMP`,
-      [id, memberId, response, participantName.trim(), participantPhone.trim(), roomsJson, specialRequirements || null, response === 'accepted' ? 'paid' : 'not_required', paymentId || null, totalAmount]
+      [memberRowId, memberId, response, participantName.trim(), participantPhone.trim(), roomsJson, specialRequirements || null, response === 'accepted' ? 'paid' : 'not_required', paymentId || null, totalAmount]
     );
     const [rows] = await pool.query('SELECT * FROM tour_registrations WHERE member_id = ? LIMIT 1', [memberId]);
     return res.status(200).json(rows[0]);

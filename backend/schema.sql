@@ -119,7 +119,11 @@ CREATE TABLE IF NOT EXISTS event_registrations (
 -- ITLC tour responses are stored independently from event registrations.
 CREATE TABLE IF NOT EXISTS tour_registrations (
     id VARCHAR(36) PRIMARY KEY,
-    member_id VARCHAR(36) NOT NULL,
+    member_id VARCHAR(36) NULL,
+    is_guest TINYINT(1) NOT NULL DEFAULT 0,
+    guest_age INT NULL,
+    guest_company VARCHAR(255) NULL,
+    guest_designation VARCHAR(255) NULL,
     response VARCHAR(20) NOT NULL DEFAULT 'pending',
     participant_name VARCHAR(255) NOT NULL,
     participant_phone VARCHAR(50) NOT NULL,
@@ -129,6 +133,7 @@ CREATE TABLE IF NOT EXISTS tour_registrations (
     children_with_bed INT NOT NULL DEFAULT 0,
     children_without_bed INT NOT NULL DEFAULT 0,
     children_below_six INT NOT NULL DEFAULT 0,
+    rooms_json JSON NULL,
     special_requirements TEXT NULL,
     payment_status VARCHAR(50) NOT NULL DEFAULT 'not_required',
     payment_id VARCHAR(100) NULL,
