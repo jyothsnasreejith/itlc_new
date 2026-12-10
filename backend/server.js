@@ -61,16 +61,33 @@ app.post('/api/functions/reset-pin', legacyResetLimiter, resetPinHandler);
 
 // Tour registrations are kept in their own table, separate from event attendance.
 // Each registration covers one or more independently-priced rooms.
-const ROOM_SHARING_TYPES = {
-  single: { maxAdults: 1, rate: 5500 },
-  double: { maxAdults: 2, rate: 3750 },
-  triple: { maxAdults: 3, rate: 3000 },
-  four: { maxAdults: 4, rate: 2900 }
+// Per-room-type rates come from the tour_pricing table (editable by admins);
+// only the max-adults-per-sharing-type caps are fixed here.
+const ROOM_SHARING_CAPS = {
+  single: { maxAdults: 1 },
+  double: { maxAdults: 2 },
+  triple: { maxAdults: 3 },
+  four: { maxAdults: 4 }
 };
-const CHILD_RATE_WITH_BED = 2200; // children aged 6-12
-const CHILD_RATE_WITHOUT_BED = 1800;
+const DEFAULT_PRICING = {
+  single_rate: 5500, double_rate: 3750, triple_rate: 3000, four_rate: 2900,
+  child_with_bed_rate: 2200, child_without_bed_rate: 1800
+};
 const MAX_ROOM_COUNT = 20;
 const MAX_PER_ROOM_COUNT = 20;
+
+async function getTourPricing(audience) {
+  const [rows] = await pool.query('SELECT * FROM tour_pricing WHERE audience = ? LIMIT 1', [audience]);
+  const row = rows[0] || DEFAULT_PRICING;
+  return {
+    sharingRates: {
+      single: Number(row.single_rate), double: Number(row.double_rate),
+      triple: Number(row.triple_rate), four: Number(row.four_rate)
+    },
+    childWithBedRate: Number(row.child_with_bed_rate),
+    childWithoutBedRate: Number(row.child_without_bed_rate)
+  };
+}
 
 function toNonNegativeInt(value, fieldLabel, roomLabel) {
   if (value === undefined || value === null || value === '') return { error: `${roomLabel}: ${fieldLabel} is required.` };
@@ -130,12 +147,12 @@ function validateOccupants(room, index, expectedFirstName) {
   return { value: { shareMode, occupants: cleanOccupants, counts } };
 }
 
-function validateAndPriceRoom(room, index, expectedFirstName) {
+function validateAndPriceRoom(room, index, expectedFirstName, pricing) {
   const roomLabel = `Room ${index + 1}`;
   if (!room || typeof room !== 'object') return { error: `${roomLabel}: invalid room details.` };
 
   const sharingType = room.sharingType;
-  const sharing = ROOM_SHARING_TYPES[sharingType];
+  const sharing = ROOM_SHARING_CAPS[sharingType];
   if (!sharing) return { error: `${roomLabel}: select a valid sharing type.` };
 
   const occupantsResult = validateOccupants(room, index, expectedFirstName);
@@ -152,9 +169,9 @@ function validateAndPriceRoom(room, index, expectedFirstName) {
   const childrenWithoutBed = counts.child_without_bed;
   const childrenBelowFive = counts.child_below6;
 
-  const adultsAmount = adults * sharing.rate;
-  const childrenWithBedAmount = childrenWithBed * CHILD_RATE_WITH_BED;
-  const childrenWithoutBedAmount = childrenWithoutBed * CHILD_RATE_WITHOUT_BED;
+  const adultsAmount = adults * pricing.sharingRates[sharingType];
+  const childrenWithBedAmount = childrenWithBed * pricing.childWithBedRate;
+  const childrenWithoutBedAmount = childrenWithoutBed * pricing.childWithoutBedRate;
   const roomTotal = adultsAmount + childrenWithBedAmount + childrenWithoutBedAmount;
 
   return {
@@ -202,8 +219,9 @@ app.post('/api/tour-registrations', async (req, res) => {
     if (rooms.length > MAX_ROOM_COUNT) {
       return res.status(400).json({ error: `A maximum of ${MAX_ROOM_COUNT} rooms is allowed per registration.` });
     }
+    const pricing = await getTourPricing(guest ? 'guest' : 'member');
     for (let i = 0; i < rooms.length; i++) {
-      const result = validateAndPriceRoom(rooms[i], i, i === 0 ? participantName : undefined);
+      const result = validateAndPriceRoom(rooms[i], i, i === 0 ? participantName : undefined, pricing);
       if (result.error) return res.status(400).json({ error: result.error });
       pricedRooms.push(result.value);
     }
@@ -264,6 +282,50 @@ app.post('/api/tour-registrations', async (req, res) => {
   } catch (err) {
     console.error('Tour registration save error:', err);
     return res.status(500).json({ error: 'Unable to save tour registration.' });
+  }
+});
+
+app.get('/api/tour-pricing', async (req, res) => {
+  try {
+    const [memberPricing, guestPricing] = await Promise.all([getTourPricing('member'), getTourPricing('guest')]);
+    return res.status(200).json({ member: memberPricing, guest: guestPricing });
+  } catch (err) {
+    console.error('Tour pricing fetch error:', err);
+    return res.status(500).json({ error: 'Unable to load tour pricing.' });
+  }
+});
+
+function toPositiveRate(value, label) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return { error: `${label} must be a non-negative number.` };
+  return { value: n };
+}
+
+app.put('/api/tour-pricing/:audience', requireStaffAuth(['admin']), async (req, res) => {
+  const { audience } = req.params;
+  if (!['member', 'guest'].includes(audience)) {
+    return res.status(400).json({ error: 'Audience must be member or guest.' });
+  }
+  const fields = ['single_rate', 'double_rate', 'triple_rate', 'four_rate', 'child_with_bed_rate', 'child_without_bed_rate'];
+  const values = {};
+  for (const field of fields) {
+    const result = toPositiveRate(req.body?.[field], field);
+    if (result.error) return res.status(400).json({ error: result.error });
+    values[field] = result.value;
+  }
+  try {
+    await pool.query(
+      `INSERT INTO tour_pricing (audience, single_rate, double_rate, triple_rate, four_rate, child_with_bed_rate, child_without_bed_rate)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE single_rate = VALUES(single_rate), double_rate = VALUES(double_rate), triple_rate = VALUES(triple_rate),
+         four_rate = VALUES(four_rate), child_with_bed_rate = VALUES(child_with_bed_rate), child_without_bed_rate = VALUES(child_without_bed_rate)`,
+      [audience, values.single_rate, values.double_rate, values.triple_rate, values.four_rate, values.child_with_bed_rate, values.child_without_bed_rate]
+    );
+    const pricing = await getTourPricing(audience);
+    return res.status(200).json({ audience, ...pricing });
+  } catch (err) {
+    console.error('Tour pricing update error:', err);
+    return res.status(500).json({ error: 'Unable to save tour pricing.' });
   }
 });
 

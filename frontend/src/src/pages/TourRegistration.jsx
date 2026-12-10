@@ -4,16 +4,25 @@ import ForgotPinModal from '../components/ForgotPinModal'
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api'
 const SHARING_TYPES = {
-  single: { label: 'Single Occupancy', maxAdults: 1, rate: 5500 },
-  double: { label: 'Double Sharing', maxAdults: 2, rate: 3750 },
-  triple: { label: 'Triple Sharing', maxAdults: 3, rate: 3000 },
-  four: { label: 'Four Sharing', maxAdults: 4, rate: 2900 }
+  single: { label: 'Single Occupancy', maxAdults: 1 },
+  double: { label: 'Double Sharing', maxAdults: 2 },
+  triple: { label: 'Triple Sharing', maxAdults: 3 },
+  four: { label: 'Four Sharing', maxAdults: 4 }
 }
 const OCCUPANT_TYPES = {
-  adult: { label: 'Adult', rate: null },
-  child_with_bed: { label: 'Child (6-12 years, with bed)', rate: 2200 },
-  child_without_bed: { label: 'Child (6-12 years, without bed)', rate: 1800 },
-  child_below6: { label: 'Child (below 6 years)', rate: 0 }
+  adult: { label: 'Adult' },
+  child_with_bed: { label: 'Child (6-12 years, with bed)' },
+  child_without_bed: { label: 'Child (6-12 years, without bed)' },
+  child_below6: { label: 'Child (below 6 years)' }
+}
+const DEFAULT_RATES = {
+  single: 5500, double: 3750, triple: 3000, four: 2900,
+  childWithBed: 2200, childWithoutBed: 1800
+}
+function ratesFor(pricing, isGuest) {
+  const p = pricing?.[isGuest ? 'guest' : 'member']
+  if (!p) return DEFAULT_RATES
+  return { ...p.sharingRates, childWithBed: p.childWithBedRate, childWithoutBed: p.childWithoutBedRate }
 }
 const MAX_FAMILY_OCCUPANTS = 5
 const MAX_PER_ROOM_COUNT = 20
@@ -56,11 +65,11 @@ function normalizeRoom(room) {
   return { ...room, occupants: (room.occupants || []).map(o => ({ ...o, name: (o.name || '').trim() })) }
 }
 
-function roomCost(room) {
+function roomCost(room, rates) {
   const sharing = SHARING_TYPES[room.sharingType]
   if (!sharing || roomValidationError(room)) return 0
   const counts = occupantCounts(room.occupants || [])
-  return counts.adult * sharing.rate + counts.child_with_bed * OCCUPANT_TYPES.child_with_bed.rate + counts.child_without_bed * OCCUPANT_TYPES.child_without_bed.rate
+  return counts.adult * rates[room.sharingType] + counts.child_with_bed * rates.childWithBed + counts.child_without_bed * rates.childWithoutBed
 }
 
 export default function TourRegistration() {
@@ -80,6 +89,13 @@ export default function TourRegistration() {
   const [forgotOpen, setForgotOpen] = useState(false)
   const [overflowPrompt, setOverflowPrompt] = useState(null)
   const [dismissedOverflow, setDismissedOverflow] = useState({})
+  const [pricing, setPricing] = useState(null)
+
+  useEffect(() => {
+    fetch(`${API_URL}/tour-pricing`).then(r => r.ok ? r.json() : null).then(data => data && setPricing(data)).catch(() => {})
+  }, [])
+
+  const rates = ratesFor(pricing, isGuest)
 
   useEffect(() => {
     if (rooms.length >= MAX_ROOM_COUNT) return
@@ -338,7 +354,7 @@ export default function TourRegistration() {
 
   const inputClass = 'w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-slate-800 outline-none transition focus:border-blue-600 focus:ring-4 focus:ring-blue-100'
   const labelClass = 'mb-2 block text-sm font-semibold text-slate-700'
-  const totalAmount = response === 'accepted' ? rooms.reduce((sum, r) => sum + roomCost(r), 0) : 0
+  const totalAmount = response === 'accepted' ? rooms.reduce((sum, r) => sum + roomCost(r, rates), 0) : 0
   const setField = (name, value) => setForm(current => ({ ...current, [name]: value }))
   const displayName = isGuest ? guest.name : member?.full_name
 
@@ -405,7 +421,7 @@ export default function TourRegistration() {
                   <SectionTitle number="02" title="Room Guest Details" />
                   <div className="mt-5 space-y-5">
                     {rooms.map((room, ri) => (
-                      <RoomCard key={ri} index={ri} room={room} inputClass={inputClass} labelClass={labelClass}
+                      <RoomCard key={ri} index={ri} room={room} rates={rates} inputClass={inputClass} labelClass={labelClass}
                         firstOccupantName={ri === 0 ? form.participantName : null}
                         canRemoveRoom={rooms.length > 1 && ri > 0}
                         onRemoveRoom={() => removeRoom(ri)}
@@ -418,7 +434,7 @@ export default function TourRegistration() {
                 </div>}
                 <div><SectionTitle number="03" title="Additional Information" /><div className="mt-5"><label className={labelClass}>Special Requirements / Notes</label><textarea className={inputClass} rows={3} value={form.specialRequirements} onChange={e => setField('specialRequirements', e.target.value)} placeholder="Any special requirements?" /></div></div>
                 {response === 'accepted' && <div><SectionTitle number="04" title="Booking Summary" /><div className="mt-5 rounded-2xl bg-[#f1f6ef] p-5 sm:p-7">
-                  {rooms.map((room, index) => <SummaryRow key={index} label={`Room ${index + 1} (${SHARING_TYPES[room.sharingType]?.label || 'Select sharing type'})`} value={money(roomCost(room))} />)}
+                  {rooms.map((room, index) => <SummaryRow key={index} label={`Room ${index + 1} (${SHARING_TYPES[room.sharingType]?.label || 'Select sharing type'})`} value={money(roomCost(room, rates))} />)}
                   <div className="my-4 border-t border-emerald-900/15" /><div className="flex items-center justify-between text-lg font-bold"><span>Total Amount</span><span className="text-2xl">{money(totalAmount)}</span></div>
                   <p className="mt-3 text-xs text-slate-500">All package prices include applicable taxes. Children below 6 years are complimentary.</p>
                 </div></div>}
@@ -460,9 +476,9 @@ function SectionTitle({ number, title }) {
   return <h3 className="flex items-center gap-3 text-lg font-bold text-[#174b36]"><span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#eaf2eb] text-base">{number}</span>{title}</h3>
 }
 
-function RoomCard({ index, room, onRoomField, onOccupantChange, onAddOccupant, onRemoveOccupant, onRemoveRoom, canRemoveRoom, firstOccupantName, inputClass, labelClass }) {
+function RoomCard({ index, room, rates, onRoomField, onOccupantChange, onAddOccupant, onRemoveOccupant, onRemoveRoom, canRemoveRoom, firstOccupantName, inputClass, labelClass }) {
   const validationError = roomValidationError(room)
-  const cost = roomCost(room)
+  const cost = roomCost(room, rates)
   const occupants = room.occupants || []
 
   return (
@@ -496,7 +512,7 @@ function RoomCard({ index, room, onRoomField, onOccupantChange, onAddOccupant, o
                   onChange={() => onRoomField('sharingType', key)} className="accent-emerald-900" />
                 <span><strong className="block">{type.label}</strong><small>Max {type.maxAdults} adult(s), per person including tax</small></span>
               </span>
-              <strong>{money(type.rate)}</strong>
+              <strong>{money(rates[key])}</strong>
             </label>
           ))}
         </div>
@@ -524,7 +540,10 @@ function RoomCard({ index, room, onRoomField, onOccupantChange, onAddOccupant, o
                 {isLockedSelf
                   ? <input className={`${inputClass} bg-slate-100`} value="Adult" disabled />
                   : <select className={inputClass} value={occupant.type} onChange={e => onOccupantChange(oi, 'type', e.target.value)}>
-                      {Object.entries(OCCUPANT_TYPES).filter(([key]) => room.shareMode === 'family' || key === 'adult').map(([key, t]) => <option key={key} value={key}>{t.label}</option>)}
+                      {Object.entries(OCCUPANT_TYPES).filter(([key]) => room.shareMode === 'family' || key === 'adult').map(([key, t]) => {
+                        const rate = key === 'child_with_bed' ? rates.childWithBed : key === 'child_without_bed' ? rates.childWithoutBed : key === 'child_below6' ? 0 : null
+                        return <option key={key} value={key}>{t.label}{rate !== null ? ` – ${money(rate)}` : ''}</option>
+                      })}
                     </select>}
               </div>
               {room.shareMode === 'members' && !isLockedSelf && oi > 0 && <div className="sm:col-span-2">

@@ -148,6 +148,17 @@ CREATE TABLE IF NOT EXISTS tour_registrations (
     KEY idx_tour_registration_response (response)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS tour_pricing (
+    audience VARCHAR(10) PRIMARY KEY,
+    single_rate DECIMAL(10, 2) NOT NULL,
+    double_rate DECIMAL(10, 2) NOT NULL,
+    triple_rate DECIMAL(10, 2) NOT NULL,
+    four_rate DECIMAL(10, 2) NOT NULL,
+    child_with_bed_rate DECIMAL(10, 2) NOT NULL,
+    child_without_bed_rate DECIMAL(10, 2) NOT NULL,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- 5. Event Attendance Table
 CREATE TABLE IF NOT EXISTS event_attendance (
     id VARCHAR(36) PRIMARY KEY,

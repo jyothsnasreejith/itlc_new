@@ -185,11 +185,17 @@ export default function AdminTourRegistrations() {
               <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">Elixir Woods Tour</p>
             </div>
           </div>
-          <div className="relative" ref={exportRef}>
-            <button onClick={handleExport} className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 hover:bg-emerald-100 text-emerald-700 dark:text-emerald-400 text-xs font-bold border border-emerald-200 dark:border-emerald-800 transition-all active:scale-95">
-              <span className="material-symbols-outlined text-base">table_view</span>
-              <span className="hidden sm:inline">Export ({registrations.length})</span>
+          <div className="flex items-center gap-2">
+            <button onClick={() => navigate('/admin/tour-pricing')} className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 text-xs font-bold border border-slate-200 dark:border-slate-700 transition-all active:scale-95">
+              <span className="material-symbols-outlined text-base">payments</span>
+              <span className="hidden sm:inline">Pricing</span>
             </button>
+            <div className="relative" ref={exportRef}>
+              <button onClick={handleExport} className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 hover:bg-emerald-100 text-emerald-700 dark:text-emerald-400 text-xs font-bold border border-emerald-200 dark:border-emerald-800 transition-all active:scale-95">
+                <span className="material-symbols-outlined text-base">table_view</span>
+                <span className="hidden sm:inline">Export ({registrations.length})</span>
+              </button>
+            </div>
           </div>
         </div>
       </header>

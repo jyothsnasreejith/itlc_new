@@ -36,6 +36,7 @@ const AdminSpinWheel = lazy(() => import('./pages/AdminSpinWheel'))
 const AdminSpinWheelFullscreen = lazy(() => import('./pages/AdminSpinWheelFullscreen'))
 const AdminGroups = lazy(() => import('./pages/AdminGroups'))
 const AdminTourRegistrations = lazy(() => import('./pages/AdminTourRegistrations'))
+const AdminTourPricing = lazy(() => import('./pages/AdminTourPricing'))
 
 function RootRedirect() {
   const user = JSON.parse(localStorage.getItem('user') || 'null')
@@ -127,6 +128,7 @@ function App() {
         <Route path="/settings" element={<AdminProtectedRoute><Settings /></AdminProtectedRoute>} />
         <Route path="/admin/certificate-templates" element={<AdminProtectedRoute><AdminCertificateTemplates /></AdminProtectedRoute>} />
         <Route path="/admin/tour-registrations" element={<AdminProtectedRoute><AdminTourRegistrations /></AdminProtectedRoute>} />
+        <Route path="/admin/tour-pricing" element={<AdminProtectedRoute><AdminTourPricing /></AdminProtectedRoute>} />
       </Routes>
     </Suspense>
   )
