@@ -64,6 +64,7 @@ export const authService = {
     await memberRepository.updateResetPin(member.id, tempPin, expiryTime);
 
     const mailtrapToken = process.env.MAILTRAP_TOKEN;
+    let emailSent = false;
     if (mailtrapToken) {
       const senderEmail = process.env.MAILTRAP_SENDER_EMAIL || 'noreply@yourdomain.com';
       const senderName = process.env.MAILTRAP_SENDER_NAME || 'ITLC Support Team';
@@ -85,7 +86,7 @@ export const authService = {
         `
       };
 
-      await fetch('https://send.api.mailtrap.io/api/send', {
+      const mailtrapResponse = await fetch('https://send.api.mailtrap.io/api/send', {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${mailtrapToken}`,
@@ -93,6 +94,12 @@ export const authService = {
         },
         body: JSON.stringify(emailPayload)
       });
+      if (!mailtrapResponse.ok) {
+        const errorBody = await mailtrapResponse.text().catch(() => '');
+        console.error(`Mailtrap send failed (${mailtrapResponse.status}):`, errorBody);
+      } else {
+        emailSent = true;
+      }
     } else {
       console.log(`[DEV MODE] Forgot PIN request for ${member.email}. Temp PIN is: ${tempPin}`);
     }
@@ -102,7 +109,7 @@ export const authService = {
     return {
       success: true,
       message: 'PIN reset code sent to your email',
-      emailSent: !!mailtrapToken,
+      emailSent,
       maskedEmail
     };
   },
