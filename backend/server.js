@@ -188,7 +188,8 @@ function toPositiveAge(value) {
 }
 
 app.post('/api/tour-registrations', async (req, res) => {
-  const { memberId, isGuest, guestAge, guestCompany, guestDesignation, response, participantName, participantPhone, rooms, specialRequirements, paymentId } = req.body || {};
+  const { memberId, isGuest, guestAge, guestCompany, guestDesignation, response, participantName, participantPhone, rooms, specialRequirements, paymentId, paymentStatus } = req.body || {};
+  const ALLOWED_PAYMENT_STATUSES = ['paid', 'failed', 'cancelled', 'not_required'];
 
   const guest = isGuest === true;
   if (!guest && (!memberId || typeof memberId !== 'string')) {
@@ -229,7 +230,7 @@ app.post('/api/tour-registrations', async (req, res) => {
     if (totalAmount <= 0) {
       return res.status(400).json({ error: 'The payment amount must be greater than zero.' });
     }
-    if (!paymentId && process.env.NODE_ENV === 'production') {
+    if (!paymentId && paymentStatus !== 'failed' && paymentStatus !== 'cancelled' && process.env.NODE_ENV === 'production') {
       return res.status(402).json({ error: 'Successful Razorpay payment is required before registration.' });
     }
 
@@ -257,13 +258,16 @@ app.post('/api/tour-registrations', async (req, res) => {
 
     const id = guest ? uuidv4() : undefined;
     const roomsJson = JSON.stringify(pricedRooms);
+    const resolvedPaymentStatus = response !== 'accepted'
+      ? 'not_required'
+      : (paymentId ? 'paid' : (ALLOWED_PAYMENT_STATUSES.includes(paymentStatus) ? paymentStatus : 'failed'));
 
     if (guest) {
       await pool.query(
         `INSERT INTO tour_registrations
          (id, member_id, is_guest, guest_age, guest_company, guest_designation, response, participant_name, participant_phone, rooms_json, special_requirements, payment_status, payment_id, total_amount)
          VALUES (?, NULL, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, age, guestCompany.trim(), guestDesignation.trim(), response, participantName.trim(), participantPhone.trim(), roomsJson, specialRequirements || null, response === 'accepted' ? 'paid' : 'not_required', paymentId || null, totalAmount]
+        [id, age, guestCompany.trim(), guestDesignation.trim(), response, participantName.trim(), participantPhone.trim(), roomsJson, specialRequirements || null, resolvedPaymentStatus, paymentId || null, totalAmount]
       );
       const [rows] = await pool.query('SELECT * FROM tour_registrations WHERE id = ? LIMIT 1', [id]);
       return res.status(200).json(rows[0]);
@@ -275,7 +279,7 @@ app.post('/api/tour-registrations', async (req, res) => {
        (id, member_id, response, participant_name, participant_phone, rooms_json, special_requirements, payment_status, payment_id, total_amount)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE response = VALUES(response), participant_name = VALUES(participant_name), participant_phone = VALUES(participant_phone), rooms_json = VALUES(rooms_json), special_requirements = VALUES(special_requirements), payment_status = VALUES(payment_status), payment_id = VALUES(payment_id), total_amount = VALUES(total_amount), updated_at = CURRENT_TIMESTAMP`,
-      [memberRowId, memberId, response, participantName.trim(), participantPhone.trim(), roomsJson, specialRequirements || null, response === 'accepted' ? 'paid' : 'not_required', paymentId || null, totalAmount]
+      [memberRowId, memberId, response, participantName.trim(), participantPhone.trim(), roomsJson, specialRequirements || null, resolvedPaymentStatus, paymentId || null, totalAmount]
     );
     const [rows] = await pool.query('SELECT * FROM tour_registrations WHERE member_id = ? LIMIT 1', [memberId]);
     return res.status(200).json(rows[0]);
@@ -291,7 +295,8 @@ app.get('/api/tour-pricing', async (req, res) => {
     return res.status(200).json({ member: memberPricing, guest: guestPricing });
   } catch (err) {
     console.error('Tour pricing fetch error:', err);
-    return res.status(500).json({ error: 'Unable to load tour pricing.' });
+    // TEMP: surface the DB error message for debugging a production 500; remove once resolved.
+    return res.status(500).json({ error: 'Unable to load tour pricing.', debug: err.sqlMessage || err.message });
   }
 });
 

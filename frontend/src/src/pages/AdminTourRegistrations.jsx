@@ -288,8 +288,8 @@ export default function AdminTourRegistrations() {
                         {(r.response || 'pending').toUpperCase()}
                       </span>
                       {r.response === 'accepted' && (
-                        <span className={`text-[10px] font-bold px-2 py-1 rounded ${r.payment_status === 'paid' ? 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}`}>
-                          {r.payment_status === 'paid' ? `₹${Number(r.total_amount || 0).toLocaleString('en-IN')} PAID` : 'UNPAID'}
+                        <span className={`text-[10px] font-bold px-2 py-1 rounded ${r.payment_status === 'paid' ? 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400' : (r.payment_status === 'failed' || r.payment_status === 'cancelled') ? 'bg-rose-100 dark:bg-rose-900/30 text-rose-700 dark:text-rose-400' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}`}>
+                          {r.payment_status === 'paid' ? `₹${Number(r.total_amount || 0).toLocaleString('en-IN')} PAID` : r.payment_status === 'failed' ? 'PAYMENT FAILED' : r.payment_status === 'cancelled' ? 'PAYMENT CANCELLED' : 'UNPAID'}
                         </span>
                       )}
                     </div>

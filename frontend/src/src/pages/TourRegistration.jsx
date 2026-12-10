@@ -301,26 +301,29 @@ export default function TourRegistration() {
       if (!await loadRazorpay()) throw new Error('Unable to load Razorpay. Check your internet connection and try again.')
       setBusy(false)
       setPaymentInProgress(true)
-      const payment = await new Promise((resolve, reject) => {
+      const outcome = await new Promise(resolve => {
         const checkout = new window.Razorpay({
           key: razorpayKey,
           amount: Math.round(totalAmount * 100), currency: 'INR',
           name: 'IT Leaders Community', description: 'Elixir Woods Tour Registration',
           prefill: { name: form.participantName, contact: form.participantPhone, email: member?.email || '' },
-          theme: { color: '#24513a' }, handler: resolve,
-          modal: { ondismiss: () => reject(new Error('Payment cancelled. No registration details were saved.')) }
+          theme: { color: '#24513a' }, handler: payment => resolve({ status: 'paid', payment }),
+          modal: { ondismiss: () => resolve({ status: 'cancelled', message: 'Payment was cancelled.' }) }
         })
-        checkout.on('payment.failed', event => reject(new Error(event.error?.description || 'Payment failed. No registration details were saved.')))
+        checkout.on('payment.failed', event => resolve({ status: 'failed', message: event.error?.description || 'Payment failed.' }))
         checkout.open()
       })
-      if (!payment?.razorpay_payment_id) throw new Error('Razorpay did not return a payment ID. Your registration was not saved.')
-      await persistRegistration(payment, normalizedRooms)
+      if (outcome.status !== 'paid' || !outcome.payment?.razorpay_payment_id) {
+        await persistRegistration(null, normalizedRooms, outcome.status === 'cancelled' ? 'cancelled' : 'failed')
+        throw new Error(`${outcome.message || 'Payment did not complete.'} Your registration was saved as unpaid — you can retry payment later.`)
+      }
+      await persistRegistration(outcome.payment, normalizedRooms, 'paid')
     } catch (err) {
       setError(err.message || 'Unable to save your response.')
     } finally { setBusy(false); setPaymentInProgress(false) }
   }
 
-  async function persistRegistration(payment, roomsForSave = rooms) {
+  async function persistRegistration(payment, roomsForSave = rooms, paymentStatus = payment ? 'paid' : 'not_required') {
     const result = await fetch(`${API_URL}/tour-registrations`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -332,13 +335,13 @@ export default function TourRegistration() {
         response, ...form,
         rooms: roomsForSave.map(normalizeRoom),
         paymentId: payment?.razorpay_payment_id || null,
-        paymentStatus: payment ? 'paid' : 'not_required'
+        paymentStatus
       })
     })
     const data = await result.json()
     if (!result.ok) throw new Error(data.error || 'Unable to save your response.')
     setSaved(data)
-    setStep('complete')
+    if (paymentStatus === 'paid' || paymentStatus === 'not_required') setStep('complete')
   }
 
   function loadRazorpay() {
