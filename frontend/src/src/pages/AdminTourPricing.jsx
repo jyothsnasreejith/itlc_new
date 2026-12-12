@@ -6,9 +6,8 @@ const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api'
 
 const FIELDS = [
   ['single_rate', 'Single Occupancy'],
-  ['double_rate', 'Double Sharing'],
-  ['triple_rate', 'Triple Sharing'],
-  ['four_rate', 'Four Sharing'],
+  ['triple_rate', 'Sharing (per member)'],
+  ['four_rate', 'Family Occupancy'],
   ['child_with_bed_rate', 'Child 6-12 years, with bed'],
   ['child_without_bed_rate', 'Child 6-12 years, without bed']
 ]
@@ -20,10 +19,9 @@ function authHeaders(extra = {}) {
 
 function toForm(pricing) {
   return {
-    single_rate: pricing?.sharingRates?.single ?? '',
-    double_rate: pricing?.sharingRates?.double ?? '',
-    triple_rate: pricing?.sharingRates?.triple ?? '',
-    four_rate: pricing?.sharingRates?.four ?? '',
+    single_rate: pricing?.singleRate ?? '',
+    triple_rate: pricing?.sharingPerMemberRate ?? '',
+    four_rate: pricing?.familyRate ?? '',
     child_with_bed_rate: pricing?.childWithBedRate ?? '',
     child_without_bed_rate: pricing?.childWithoutBedRate ?? ''
   }

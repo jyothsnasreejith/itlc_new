@@ -3,6 +3,13 @@ import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import BottomNav from '../components/BottomNav'
 
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api'
+
+function authHeaders(extra = {}) {
+  const token = localStorage.getItem('authToken')
+  return { ...extra, ...(token ? { Authorization: `Bearer ${token}` } : {}) }
+}
+
 const OCCUPANT_TYPE_LABELS = {
   adult: 'Adult',
   child_with_bed: 'Child (6-12y, with bed)',
@@ -126,6 +133,22 @@ export default function AdminTourRegistrations() {
     }
   }
 
+  async function updatePaymentStatus(id, paymentStatus) {
+    try {
+      const res = await fetch(`${API_URL}/tour-registrations/${id}/payment-status`, {
+        method: 'PATCH',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ paymentStatus })
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Unable to update payment status.')
+      setAllRegistrations(current => current.map(r => (r.id === id ? { ...r, payment_status: paymentStatus } : r)))
+    } catch (err) {
+      console.error('Error updating payment status:', err)
+      alert(err.message || 'Unable to update payment status.')
+    }
+  }
+
   const stats = {
     total: allRegistrations.length,
     accepted: allRegistrations.filter(r => r.response === 'accepted').length,
@@ -142,20 +165,19 @@ export default function AdminTourRegistrations() {
 
   function handleExport() {
     if (!registrations.length) { alert('No registrations to export.'); return }
-    const headers = ['Name', 'Type', 'Phone', 'Age', 'Company', 'Designation', 'Response', 'Rooms', 'Payment Status', 'Payment ID', 'Amount (INR)', 'Special Requirements', 'Registered At']
+    const headers = ['Name', 'Type', 'Phone', 'Company', 'Designation', 'Response', 'Rooms', 'Payment Status', 'Payment Slip', 'Amount (INR)', 'Special Requirements', 'Registered At']
     const rows = registrations.map(r => {
       const isGuest = !!r.is_guest
       return [
         r.participant_name || r.member?.full_name || 'N/A',
         isGuest ? 'Guest' : 'Member',
         r.participant_phone || 'N/A',
-        isGuest ? (r.guest_age ?? 'N/A') : 'N/A',
         isGuest ? (r.guest_company || 'N/A') : (r.member?.company || 'N/A'),
         isGuest ? (r.guest_designation || 'N/A') : (r.member?.designation || 'N/A'),
         (r.response || 'pending').toUpperCase(),
         (r.rooms || []).map((room, i) => `Room ${i + 1}: ${roomSummary(room)}`).join(' | '),
         (r.payment_status || 'not_required').toUpperCase(),
-        r.payment_id || 'N/A',
+        r.payment_slip_url || 'N/A',
         r.total_amount || 0,
         r.special_requirements || '',
         r.created_at ? new Date(r.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : 'N/A'
@@ -279,7 +301,6 @@ export default function AdminTourRegistrations() {
                           {isGuest && <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 flex-shrink-0">GUEST</span>}
                         </div>
                         {(designation || company) && <p className="text-xs text-slate-600 dark:text-slate-400 truncate">{[designation, company].filter(Boolean).join(' • ')}</p>}
-                        {isGuest && r.guest_age && <p className="text-[11px] text-slate-500">Age {r.guest_age}</p>}
                         <p className="text-xs text-slate-500">{r.participant_phone}</p>
                       </div>
                     </div>
@@ -288,12 +309,26 @@ export default function AdminTourRegistrations() {
                         {(r.response || 'pending').toUpperCase()}
                       </span>
                       {r.response === 'accepted' && (
-                        <span className={`text-[10px] font-bold px-2 py-1 rounded ${r.payment_status === 'paid' ? 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400' : (r.payment_status === 'failed' || r.payment_status === 'cancelled') ? 'bg-rose-100 dark:bg-rose-900/30 text-rose-700 dark:text-rose-400' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}`}>
-                          {r.payment_status === 'paid' ? `₹${Number(r.total_amount || 0).toLocaleString('en-IN')} PAID` : r.payment_status === 'failed' ? 'PAYMENT FAILED' : r.payment_status === 'cancelled' ? 'PAYMENT CANCELLED' : 'UNPAID'}
+                        <span className={`text-[10px] font-bold px-2 py-1 rounded ${r.payment_status === 'paid' ? 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400' : r.payment_status === 'rejected' ? 'bg-rose-100 dark:bg-rose-900/30 text-rose-700 dark:text-rose-400' : 'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400'}`}>
+                          {r.payment_status === 'paid' ? `₹${Number(r.total_amount || 0).toLocaleString('en-IN')} PAID` : r.payment_status === 'rejected' ? 'PAYMENT REJECTED' : 'PENDING VERIFICATION'}
                         </span>
                       )}
                     </div>
                   </div>
+
+                  {r.response === 'accepted' && (
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {r.payment_slip_url
+                        ? <a href={r.payment_slip_url} target="_blank" rel="noreferrer" className="text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline">View payment slip</a>
+                        : <span className="text-xs text-slate-400">No payment slip uploaded</span>}
+                      {r.payment_status !== 'paid' && (
+                        <button type="button" onClick={() => updatePaymentStatus(r.id, 'paid')} className="text-[11px] font-bold px-2 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-700">Mark Paid</button>
+                      )}
+                      {r.payment_status !== 'rejected' && (
+                        <button type="button" onClick={() => updatePaymentStatus(r.id, 'rejected')} className="text-[11px] font-bold px-2 py-1 rounded bg-rose-600 text-white hover:bg-rose-700">Reject</button>
+                      )}
+                    </div>
+                  )}
 
                   {r.response === 'accepted' && (r.rooms || []).length > 0 && (() => {
                     const totals = registrationCounts(r.rooms)
@@ -308,7 +343,7 @@ export default function AdminTourRegistrations() {
                       {r.rooms.map((room, i) => (
                         <div key={i}>
                           <p className="font-semibold text-slate-700 dark:text-slate-300">
-                            Room {i + 1} • {room.sharingType ? `${room.sharingType} sharing` : ''} {room.shareMode === 'members' ? '(with ITLC members)' : '(family)'}
+                            Room {i + 1} • {room.shareMode === 'family' ? 'Family Occupancy' : room.shareMode === 'single' ? 'Single Occupancy' : 'Shared Stay'}
                           </p>
                           <p className="text-slate-500 dark:text-slate-400">{roomSummary(room)}</p>
                         </div>

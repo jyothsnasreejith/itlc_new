@@ -63,27 +63,23 @@ app.post('/api/functions/reset-pin', legacyResetLimiter, resetPinHandler);
 // Each registration covers one or more independently-priced rooms.
 // Per-room-type rates come from the tour_pricing table (editable by admins);
 // only the max-adults-per-sharing-type caps are fixed here.
-const ROOM_SHARING_CAPS = {
-  single: { maxAdults: 1 },
-  double: { maxAdults: 2 },
-  triple: { maxAdults: 3 },
-  four: { maxAdults: 4 }
-};
+const MAX_MEMBERS_SHARING_ADULTS = 4;
 const DEFAULT_PRICING = {
-  single_rate: 5500, double_rate: 3750, triple_rate: 3000, four_rate: 2900,
+  single_rate: 6000, double_rate: 4500, triple_rate: 4500, four_rate: 8000,
   child_with_bed_rate: 2200, child_without_bed_rate: 1800
 };
-const MAX_ROOM_COUNT = 20;
+const MAX_ROOM_COUNT = 1;
 const MAX_PER_ROOM_COUNT = 20;
 
+// single_rate: single-occupancy flat rate. triple_rate: per-member sharing rate.
+// four_rate: family-occupancy flat rate. double_rate is unused (kept for schema compatibility).
 async function getTourPricing(audience) {
   const [rows] = await pool.query('SELECT * FROM tour_pricing WHERE audience = ? LIMIT 1', [audience]);
   const row = rows[0] || DEFAULT_PRICING;
   return {
-    sharingRates: {
-      single: Number(row.single_rate), double: Number(row.double_rate),
-      triple: Number(row.triple_rate), four: Number(row.four_rate)
-    },
+    singleRate: Number(row.single_rate),
+    sharingPerMemberRate: Number(row.triple_rate),
+    familyRate: Number(row.four_rate),
     childWithBedRate: Number(row.child_with_bed_rate),
     childWithoutBedRate: Number(row.child_without_bed_rate)
   };
@@ -104,7 +100,7 @@ const MAX_FAMILY_OCCUPANTS = 5;
 
 function validateOccupants(room, index, expectedFirstName) {
   const roomLabel = `Room ${index + 1}`;
-  const shareMode = room.shareMode === 'members' ? 'members' : 'family';
+  const shareMode = ['single', 'shared'].includes(room.shareMode) ? room.shareMode : (room.shareMode === 'members' ? 'shared' : 'family');
   const occupants = room.occupants;
   if (!Array.isArray(occupants) || occupants.length === 0) {
     return { error: `${roomLabel}: at least one occupant is required.` };
@@ -126,13 +122,11 @@ function validateOccupants(room, index, expectedFirstName) {
     if (!name || name.length > MAX_OCCUPANT_NAME_LENGTH) return { error: `${occupantLabel}: a valid name is required.` };
     const type = OCCUPANT_TYPES.includes(occupant.type) ? occupant.type : null;
     if (!type) return { error: `${occupantLabel}: select a valid occupant type.` };
-    if (shareMode === 'members' && type !== 'adult') return { error: `${occupantLabel}: only adults can share a room under this option.` };
+    if (shareMode !== 'family' && type !== 'adult') return { error: `${occupantLabel}: only adults can share a room under this option.` };
 
     let mobileNumber = null;
-    if (shareMode === 'members' && i > 0) {
-      const digits = typeof occupant.mobileNumber === 'string' ? occupant.mobileNumber.replace(/\D/g, '') : '';
-      if (digits.length < 10) return { error: `${occupantLabel}: a valid registered ITLC mobile number is required.` };
-      mobileNumber = digits.slice(-10);
+    if (shareMode === 'shared' && i > 0 && typeof occupant.mobileNumber === 'string' && occupant.mobileNumber.replace(/\D/g, '').length >= 10) {
+      mobileNumber = occupant.mobileNumber.replace(/\D/g, '').slice(-10);
     }
 
     if (i === 0) {
@@ -147,49 +141,43 @@ function validateOccupants(room, index, expectedFirstName) {
   return { value: { shareMode, occupants: cleanOccupants, counts } };
 }
 
-function validateAndPriceRoom(room, index, expectedFirstName, pricing) {
+function validateAndPriceRoom(room, index, expectedFirstName, pricing, isGuest) {
   const roomLabel = `Room ${index + 1}`;
   if (!room || typeof room !== 'object') return { error: `${roomLabel}: invalid room details.` };
-
-  const sharingType = room.sharingType;
-  const sharing = ROOM_SHARING_CAPS[sharingType];
-  if (!sharing) return { error: `${roomLabel}: select a valid sharing type.` };
 
   const occupantsResult = validateOccupants(room, index, expectedFirstName);
   if (occupantsResult.error) return { error: occupantsResult.error };
   const { shareMode, occupants, counts } = occupantsResult.value;
+  if (isGuest && shareMode === 'shared') return { error: `${roomLabel}: shared stay is not available for guests.` };
 
   const adults = counts.adult;
   if (adults < 1) return { error: `${roomLabel}: at least 1 adult is required.` };
-  if (adults > sharing.maxAdults) {
-    return { error: `${roomLabel}: ${sharingType} sharing allows a maximum of ${sharing.maxAdults} adult(s). Reduce the adult count or choose a different sharing type.` };
+  if (shareMode === 'single' && adults > 1) return { error: `${roomLabel}: single occupancy allows only 1 adult.` };
+  if (shareMode === 'shared' && adults > MAX_MEMBERS_SHARING_ADULTS) {
+    return { error: `${roomLabel}: a maximum of ${MAX_MEMBERS_SHARING_ADULTS} adult(s) can share a room under this option.` };
   }
 
   const childrenWithBed = counts.child_with_bed;
   const childrenWithoutBed = counts.child_without_bed;
   const childrenBelowFive = counts.child_below6;
 
-  const adultsAmount = adults * pricing.sharingRates[sharingType];
+  const adultsAmount = shareMode === 'family' ? pricing.familyRate
+    : shareMode === 'single' ? pricing.singleRate
+    : adults * pricing.sharingPerMemberRate;
   const childrenWithBedAmount = childrenWithBed * pricing.childWithBedRate;
   const childrenWithoutBedAmount = childrenWithoutBed * pricing.childWithoutBedRate;
   const roomTotal = adultsAmount + childrenWithBedAmount + childrenWithoutBedAmount;
 
   return {
     value: {
-      sharingType, shareMode, occupants, adultCount: adults, childrenWithBed, childrenWithoutBed, childrenBelowFive,
+      shareMode, occupants, adultCount: adults, childrenWithBed, childrenWithoutBed, childrenBelowFive,
       adultsAmount, childrenWithBedAmount, childrenWithoutBedAmount, roomTotal
     }
   };
 }
 
-function toPositiveAge(value) {
-  const n = Number(value);
-  return Number.isInteger(n) && n > 0 && n < 120 ? n : null;
-}
-
 app.post('/api/tour-registrations', async (req, res) => {
-  const { memberId, isGuest, guestAge, guestCompany, guestDesignation, response, participantName, participantPhone, rooms, specialRequirements, paymentId, paymentStatus } = req.body || {};
-  const ALLOWED_PAYMENT_STATUSES = ['paid', 'failed', 'cancelled', 'not_required'];
+  const { memberId, isGuest, guestCompany, guestDesignation, response, participantName, participantPhone, rooms, specialRequirements, paymentSlipUrl } = req.body || {};
 
   const guest = isGuest === true;
   if (!guest && (!memberId || typeof memberId !== 'string')) {
@@ -202,10 +190,7 @@ app.post('/api/tour-registrations', async (req, res) => {
     return res.status(400).json({ error: 'Participant name and mobile number are required.' });
   }
 
-  let age = null;
   if (guest) {
-    age = toPositiveAge(guestAge);
-    if (!age) return res.status(400).json({ error: 'A valid age is required.' });
     if (!guestCompany || !guestCompany.trim()) return res.status(400).json({ error: 'Company is required.' });
     if (!guestDesignation || !guestDesignation.trim()) return res.status(400).json({ error: 'Designation is required.' });
   }
@@ -222,7 +207,7 @@ app.post('/api/tour-registrations', async (req, res) => {
     }
     const pricing = await getTourPricing(guest ? 'guest' : 'member');
     for (let i = 0; i < rooms.length; i++) {
-      const result = validateAndPriceRoom(rooms[i], i, i === 0 ? participantName : undefined, pricing);
+      const result = validateAndPriceRoom(rooms[i], i, i === 0 ? participantName : undefined, pricing, guest);
       if (result.error) return res.status(400).json({ error: result.error });
       pricedRooms.push(result.value);
     }
@@ -230,15 +215,16 @@ app.post('/api/tour-registrations', async (req, res) => {
     if (totalAmount <= 0) {
       return res.status(400).json({ error: 'The payment amount must be greater than zero.' });
     }
-    if (!paymentId && paymentStatus !== 'failed' && paymentStatus !== 'cancelled' && process.env.NODE_ENV === 'production') {
-      return res.status(402).json({ error: 'Successful Razorpay payment is required before registration.' });
+    if (!paymentSlipUrl || typeof paymentSlipUrl !== 'string') {
+      return res.status(400).json({ error: 'Upload a payment slip before submitting your registration.' });
     }
 
     for (let i = 0; i < pricedRooms.length; i++) {
       const room = pricedRooms[i];
-      if (room.shareMode !== 'members') continue;
+      if (room.shareMode !== 'shared') continue;
       for (let j = 1; j < room.occupants.length; j++) {
         const occupant = room.occupants[j];
+        if (!occupant.mobileNumber) continue;
         const [found] = await pool.query(
           'SELECT id FROM members WHERE phone_number LIKE ? OR professional_phone LIKE ? OR personal_phone LIKE ? LIMIT 1',
           [`%${occupant.mobileNumber}`, `%${occupant.mobileNumber}`, `%${occupant.mobileNumber}`]
@@ -258,16 +244,15 @@ app.post('/api/tour-registrations', async (req, res) => {
 
     const id = guest ? uuidv4() : undefined;
     const roomsJson = JSON.stringify(pricedRooms);
-    const resolvedPaymentStatus = response !== 'accepted'
-      ? 'not_required'
-      : (paymentId ? 'paid' : (ALLOWED_PAYMENT_STATUSES.includes(paymentStatus) ? paymentStatus : 'failed'));
+    const resolvedPaymentStatus = response !== 'accepted' ? 'not_required' : 'pending_verification';
+    const slipUrl = response === 'accepted' ? paymentSlipUrl : null;
 
     if (guest) {
       await pool.query(
         `INSERT INTO tour_registrations
-         (id, member_id, is_guest, guest_age, guest_company, guest_designation, response, participant_name, participant_phone, rooms_json, special_requirements, payment_status, payment_id, total_amount)
-         VALUES (?, NULL, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, age, guestCompany.trim(), guestDesignation.trim(), response, participantName.trim(), participantPhone.trim(), roomsJson, specialRequirements || null, resolvedPaymentStatus, paymentId || null, totalAmount]
+         (id, member_id, is_guest, guest_company, guest_designation, response, participant_name, participant_phone, rooms_json, special_requirements, payment_status, payment_slip_url, total_amount)
+         VALUES (?, NULL, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, guestCompany.trim(), guestDesignation.trim(), response, participantName.trim(), participantPhone.trim(), roomsJson, specialRequirements || null, resolvedPaymentStatus, slipUrl, totalAmount]
       );
       const [rows] = await pool.query('SELECT * FROM tour_registrations WHERE id = ? LIMIT 1', [id]);
       return res.status(200).json(rows[0]);
@@ -276,10 +261,10 @@ app.post('/api/tour-registrations', async (req, res) => {
     const memberRowId = uuidv4();
     await pool.query(
       `INSERT INTO tour_registrations
-       (id, member_id, response, participant_name, participant_phone, rooms_json, special_requirements, payment_status, payment_id, total_amount)
+       (id, member_id, response, participant_name, participant_phone, rooms_json, special_requirements, payment_status, payment_slip_url, total_amount)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE response = VALUES(response), participant_name = VALUES(participant_name), participant_phone = VALUES(participant_phone), rooms_json = VALUES(rooms_json), special_requirements = VALUES(special_requirements), payment_status = VALUES(payment_status), payment_id = VALUES(payment_id), total_amount = VALUES(total_amount), updated_at = CURRENT_TIMESTAMP`,
-      [memberRowId, memberId, response, participantName.trim(), participantPhone.trim(), roomsJson, specialRequirements || null, resolvedPaymentStatus, paymentId || null, totalAmount]
+       ON DUPLICATE KEY UPDATE response = VALUES(response), participant_name = VALUES(participant_name), participant_phone = VALUES(participant_phone), rooms_json = VALUES(rooms_json), special_requirements = VALUES(special_requirements), payment_status = VALUES(payment_status), payment_slip_url = VALUES(payment_slip_url), total_amount = VALUES(total_amount), updated_at = CURRENT_TIMESTAMP`,
+      [memberRowId, memberId, response, participantName.trim(), participantPhone.trim(), roomsJson, specialRequirements || null, resolvedPaymentStatus, slipUrl, totalAmount]
     );
     const [rows] = await pool.query('SELECT * FROM tour_registrations WHERE member_id = ? LIMIT 1', [memberId]);
     return res.status(200).json(rows[0]);
@@ -289,14 +274,30 @@ app.post('/api/tour-registrations', async (req, res) => {
   }
 });
 
+app.patch('/api/tour-registrations/:id/payment-status', requireStaffAuth(['admin']), async (req, res) => {
+  const { id } = req.params;
+  const { paymentStatus } = req.body || {};
+  if (!['paid', 'rejected', 'pending_verification'].includes(paymentStatus)) {
+    return res.status(400).json({ error: 'paymentStatus must be paid, rejected or pending_verification.' });
+  }
+  try {
+    const [result] = await pool.query('UPDATE tour_registrations SET payment_status = ? WHERE id = ?', [paymentStatus, id]);
+    if (!result.affectedRows) return res.status(404).json({ error: 'Registration not found.' });
+    const [rows] = await pool.query('SELECT * FROM tour_registrations WHERE id = ? LIMIT 1', [id]);
+    return res.status(200).json(rows[0]);
+  } catch (err) {
+    console.error('Tour registration payment status update error:', err);
+    return res.status(500).json({ error: 'Unable to update payment status.' });
+  }
+});
+
 app.get('/api/tour-pricing', async (req, res) => {
   try {
     const [memberPricing, guestPricing] = await Promise.all([getTourPricing('member'), getTourPricing('guest')]);
     return res.status(200).json({ member: memberPricing, guest: guestPricing });
   } catch (err) {
     console.error('Tour pricing fetch error:', err);
-    // TEMP: surface the DB error message for debugging a production 500; remove once resolved.
-    return res.status(500).json({ error: 'Unable to load tour pricing.', debug: err.sqlMessage || err.message });
+    return res.status(500).json({ error: 'Unable to load tour pricing.' });
   }
 });
 
@@ -311,13 +312,14 @@ app.put('/api/tour-pricing/:audience', requireStaffAuth(['admin']), async (req, 
   if (!['member', 'guest'].includes(audience)) {
     return res.status(400).json({ error: 'Audience must be member or guest.' });
   }
-  const fields = ['single_rate', 'double_rate', 'triple_rate', 'four_rate', 'child_with_bed_rate', 'child_without_bed_rate'];
+  const fields = ['single_rate', 'triple_rate', 'four_rate', 'child_with_bed_rate', 'child_without_bed_rate'];
   const values = {};
   for (const field of fields) {
     const result = toPositiveRate(req.body?.[field], field);
     if (result.error) return res.status(400).json({ error: result.error });
     values[field] = result.value;
   }
+  values.double_rate = values.triple_rate; // unused column, kept filled for schema compatibility
   try {
     await pool.query(
       `INSERT INTO tour_pricing (audience, single_rate, double_rate, triple_rate, four_rate, child_with_bed_rate, child_without_bed_rate)
