@@ -207,7 +207,7 @@ export default function TourRegistration() {
   function addOccupant(roomIndex) {
     setRooms(current => current.map((r, ri) => {
       if (ri !== roomIndex) return r
-      const cap = r.shareMode === 'shared' ? MAX_MEMBERS_SHARING_ADULTS : r.shareMode === 'single' ? 1 : MAX_PER_ROOM_COUNT
+      const cap = r.shareMode === 'family' ? MAX_PER_ROOM_COUNT : 1
       if (r.occupants.length >= cap) return r
       return { ...r, occupants: [...r.occupants, blankOccupant('adult')] }
     }))
@@ -227,10 +227,7 @@ export default function TourRegistration() {
   function setRoomField(roomIndex, field, value) {
     setRooms(current => current.map((r, ri) => {
       if (ri !== roomIndex) return r
-      if (field === 'shareMode' && value === 'shared') {
-        return { ...r, shareMode: value, occupants: capOccupantsToMaxAdults(r.occupants, MAX_MEMBERS_SHARING_ADULTS) }
-      }
-      if (field === 'shareMode' && value === 'single') {
+      if (field === 'shareMode' && (value === 'shared' || value === 'single')) {
         return { ...r, shareMode: value, occupants: capOccupantsToMaxAdults(r.occupants, 1) }
       }
       return { ...r, [field]: value }
@@ -528,7 +525,6 @@ function RoomCard({ index, room, rates, onRoomField, onOccupantChange, onAddOccu
           </div>
         )})}
         {room.shareMode === 'family' && <button type="button" onClick={onAddOccupant} className="w-full rounded-xl border border-dashed border-emerald-700 py-3 text-sm font-semibold text-emerald-800 hover:bg-emerald-50">+ Add family member</button>}
-        {room.shareMode === 'shared' && occupants.length < MAX_MEMBERS_SHARING_ADULTS && <button type="button" onClick={onAddOccupant} className="w-full rounded-xl border border-dashed border-emerald-700 py-3 text-sm font-semibold text-emerald-800 hover:bg-emerald-50">+ Add a known ITLC member to share with</button>}
       </div>
 
       {validationError && <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{validationError}</p>}
