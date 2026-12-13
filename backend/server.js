@@ -556,9 +556,10 @@ app.post('/api/storage/upload', upload.single('file'), async (req, res) => {
           throw new Error(result.error || 'Unknown cPanel upload error');
         }
       } catch (err) {
-        console.error('❌ Failed to upload file to cPanel:', err.message);
+        const causeCode = err.cause?.code || err.cause?.message || null;
+        console.error('❌ Failed to upload file to cPanel:', err.message, 'cause:', causeCode, err.cause);
         if (isServerless) {
-          return res.status(500).json({ error: 'cPanel upload failed: ' + err.message });
+          return res.status(500).json({ error: 'cPanel upload failed: ' + err.message, cause: causeCode });
         }
       }
     }
