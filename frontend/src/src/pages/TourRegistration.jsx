@@ -5,8 +5,8 @@ import ForgotPinModal from '../components/ForgotPinModal'
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api'
 const OCCUPANT_TYPES = {
   adult: { label: 'Adult' },
-  child_with_bed: { label: 'Child (6-12 years)' },
-  child_without_bed: { label: 'Child (6-12 years)' },
+  child_with_bed: { label: 'Child (6-12 years, with bed)' },
+  child_without_bed: { label: 'Child (6-12 years, without bed)' },
   child_below6: { label: 'Child (below 6 years)' }
 }
 const DEFAULT_RATES = {
@@ -64,8 +64,9 @@ function normalizeRoom(room) {
 
 function roomCost(room, rates) {
   if (roomValidationError(room)) return 0
+  if (room.shareMode === 'family') return rates.family
   const counts = occupantCounts(room.occupants || [])
-  const adultsAmount = room.shareMode === 'family' ? rates.family : room.shareMode === 'single' ? rates.single : counts.adult * rates.sharingPerMember
+  const adultsAmount = room.shareMode === 'single' ? rates.single : counts.adult * rates.sharingPerMember
   return adultsAmount + counts.child_with_bed * rates.childWithBed + counts.child_without_bed * rates.childWithoutBed
 }
 
