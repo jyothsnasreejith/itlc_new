@@ -515,6 +515,7 @@ app.post('/api/storage/upload', upload.single('file'), async (req, res) => {
     }
 
     const cpanelUploadUrl = process.env.CPANEL_UPLOAD_URL;
+    console.log('CPANEL_UPLOAD_URL raw:', JSON.stringify(cpanelUploadUrl), 'length:', cpanelUploadUrl?.length);
 
     if (cpanelUploadUrl) {
       try {
