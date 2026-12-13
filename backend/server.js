@@ -108,6 +108,9 @@ function validateOccupants(room, index, expectedFirstName) {
   if (occupants.length > MAX_PER_ROOM_COUNT) {
     return { error: `${roomLabel}: too many occupants.` };
   }
+  if (shareMode === 'family' && occupants.length < 2) {
+    return { error: `${roomLabel}: add at least one family member joining you.` };
+  }
   if (shareMode === 'family' && occupants.length > MAX_FAMILY_OCCUPANTS) {
     return { error: `${roomLabel}: a maximum of ${MAX_FAMILY_OCCUPANTS} persons (including children) is allowed per room.` };
   }

@@ -40,6 +40,7 @@ function occupantCounts(occupants) {
 function roomValidationError(room) {
   const occupants = room.occupants || []
   if (occupants.length === 0) return 'At least one occupant is required.'
+  if (room.shareMode === 'family' && occupants.length < 2) return 'Add at least one family member joining you.'
   if (room.shareMode === 'family' && occupants.length > MAX_FAMILY_OCCUPANTS) return `A maximum of ${MAX_FAMILY_OCCUPANTS} persons (including children) is allowed per room.`
   for (let i = 0; i < occupants.length; i++) {
     const o = occupants[i]
