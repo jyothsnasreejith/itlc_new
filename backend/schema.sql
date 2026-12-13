@@ -93,6 +93,7 @@ CREATE TABLE IF NOT EXISTS event_registrations (
     guest_phone VARCHAR(50) NULL,
     guest_salutation VARCHAR(50) NULL,
     guest_company VARCHAR(255) NULL,
+    guest_itlc_member_name VARCHAR(255) NULL,
     guest_industry_sector VARCHAR(255) NULL,
     guest_industry_type VARCHAR(255) NULL,
     guest_industry_category VARCHAR(255) NULL,

@@ -49,6 +49,7 @@ export default function UnifiedEventRegistration() {
     email: '',
     designation: '',
     company: '',
+    itlcMemberName: '',
     industrySector: '',
     industryType: '',
     industryCategory: '',
@@ -336,6 +337,7 @@ export default function UnifiedEventRegistration() {
     if (!guestFormData.email.trim()) { showToast('Email is required'); return }
     if (!guestFormData.designation.trim()) { showToast('Designation is required'); return }
     if (!guestFormData.company.trim()) { showToast('Company Name is required'); return }
+    if (!guestFormData.itlcMemberName.trim()) { showToast('ITLC Member Name is required'); return }
     if (!guestFormData.industrySector) { showToast('Industry Sector is required'); return }
     if (!guestFormData.industryType) { showToast('Industry Type is required'); return }
     if (!guestFormData.industryCategory) { showToast('Industry Category is required'); return }
@@ -386,6 +388,7 @@ export default function UnifiedEventRegistration() {
             guest_phone: guestPhone,
             guest_salutation: guestFormData.salutation,
             guest_company: guestFormData.company,
+            guest_itlc_member_name: guestFormData.itlcMemberName,
             guest_industry_sector: guestFormData.industrySector,
             guest_industry_type: guestFormData.industryType,
             guest_industry_category: guestFormData.industryCategory,
@@ -1171,6 +1174,23 @@ export default function UnifiedEventRegistration() {
                   onChange={handleGuestChange}
                   className="w-full pl-12 pr-4 py-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 text-slate-900 dark:text-white focus:ring-2 focus:ring-primary/50 focus:border-primary transition-all outline-none"
                   placeholder="e.g. TECH SOLUTIONS"
+                  type="text"
+                  required
+                />
+              </div>
+            </div>
+
+            {/* ITLC Member Name */}
+            <div className="flex flex-col gap-2">
+              <label className="text-slate-900 dark:text-slate-100 text-sm font-semibold">ITLC Member Name <span className="text-red-500">*</span></label>
+              <div className="relative">
+                <span className="material-symbols-outlined absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-xl">badge</span>
+                <input
+                  name="itlcMemberName"
+                  value={guestFormData.itlcMemberName}
+                  onChange={handleGuestChange}
+                  className="w-full pl-12 pr-4 py-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 text-slate-900 dark:text-white focus:ring-2 focus:ring-primary/50 focus:border-primary transition-all outline-none"
+                  placeholder="Name of the ITLC member who invited you"
                   type="text"
                   required
                 />

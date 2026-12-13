@@ -717,6 +717,14 @@ export default function AdminEventRegistrations() {
                             </span>
                           </div>
                         )}
+                        {registration.guest_itlc_member_name && (
+                          <div className="flex items-center gap-2">
+                            <span className="material-symbols-outlined text-primary text-sm">badge</span>
+                            <span className="text-slate-600 dark:text-slate-400">
+                              Invited by: {registration.guest_itlc_member_name}
+                            </span>
+                          </div>
+                        )}
                         {registration.guest_industry_sector && (
                           <div className="flex items-center gap-2">
                             <span className="material-symbols-outlined text-primary text-sm">business_center</span>
