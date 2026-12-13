@@ -177,7 +177,7 @@ function validateAndPriceRoom(room, index, expectedFirstName, pricing, isGuest) 
 }
 
 app.post('/api/tour-registrations', async (req, res) => {
-  const { memberId, isGuest, guestCompany, guestDesignation, response, participantName, participantPhone, rooms, specialRequirements, paymentSlipUrl } = req.body || {};
+  const { memberId, isGuest, guestCompany, guestDesignation, guestItlcMemberName, response, participantName, participantPhone, rooms, specialRequirements, paymentSlipUrl } = req.body || {};
 
   const guest = isGuest === true;
   if (!guest && (!memberId || typeof memberId !== 'string')) {
@@ -193,6 +193,7 @@ app.post('/api/tour-registrations', async (req, res) => {
   if (guest) {
     if (!guestCompany || !guestCompany.trim()) return res.status(400).json({ error: 'Company is required.' });
     if (!guestDesignation || !guestDesignation.trim()) return res.status(400).json({ error: 'Designation is required.' });
+    if (!guestItlcMemberName || !guestItlcMemberName.trim()) return res.status(400).json({ error: 'ITLC Member Name is required.' });
   }
 
   let pricedRooms = [];
@@ -250,9 +251,9 @@ app.post('/api/tour-registrations', async (req, res) => {
     if (guest) {
       await pool.query(
         `INSERT INTO tour_registrations
-         (id, member_id, is_guest, guest_company, guest_designation, response, participant_name, participant_phone, rooms_json, special_requirements, payment_status, payment_slip_url, total_amount)
-         VALUES (?, NULL, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, guestCompany.trim(), guestDesignation.trim(), response, participantName.trim(), participantPhone.trim(), roomsJson, specialRequirements || null, resolvedPaymentStatus, slipUrl, totalAmount]
+         (id, member_id, is_guest, guest_company, guest_designation, guest_itlc_member_name, response, participant_name, participant_phone, rooms_json, special_requirements, payment_status, payment_slip_url, total_amount)
+         VALUES (?, NULL, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, guestCompany.trim(), guestDesignation.trim(), guestItlcMemberName.trim(), response, participantName.trim(), participantPhone.trim(), roomsJson, specialRequirements || null, resolvedPaymentStatus, slipUrl, totalAmount]
       );
       const [rows] = await pool.query('SELECT * FROM tour_registrations WHERE id = ? LIMIT 1', [id]);
       return res.status(200).json(rows[0]);

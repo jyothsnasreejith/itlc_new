@@ -28,7 +28,7 @@ const MAX_ROOM_COUNT = 1
 const blankOccupant = (type = 'adult') => ({ name: '', type, mobileNumber: '' })
 const blankRoom = () => ({ shareMode: 'family', occupants: [blankOccupant()] })
 const blankForm = { participantName: '', participantPhone: '', specialRequirements: '' }
-const blankGuest = { name: '', phone: '', company: '', designation: '' }
+const blankGuest = { name: '', phone: '', company: '', designation: '', itlcMemberName: '' }
 const money = amount => `₹${Number(amount).toLocaleString('en-IN')}`
 
 function occupantCounts(occupants) {
@@ -253,6 +253,7 @@ export default function TourRegistration() {
     if (digits.length < 10) return setError('Enter a valid mobile number.')
     if (!guest.company.trim()) return setError('Enter your company name.')
     if (!guest.designation.trim()) return setError('Enter your designation.')
+    if (!guest.itlcMemberName.trim()) return setError('Enter the ITLC member name who referred you.')
     setForm({ participantName: guest.name.trim(), participantPhone: guest.phone.trim(), specialRequirements: '' })
     enterRoomsFor(guest.name.trim())
     setStep('form')
@@ -299,6 +300,7 @@ export default function TourRegistration() {
         isGuest,
         guestCompany: isGuest ? guest.company.trim() : undefined,
         guestDesignation: isGuest ? guest.designation.trim() : undefined,
+        guestItlcMemberName: isGuest ? guest.itlcMemberName.trim() : undefined,
         response, ...form,
         rooms: roomsForSave.map(normalizeRoom),
         paymentSlipUrl: response === 'accepted' ? paymentSlipUrl : null
@@ -368,6 +370,7 @@ export default function TourRegistration() {
               <div><label className={labelClass}>Mobile Number *</label><input className={inputClass} type="tel" value={guest.phone} onChange={e => setGuest(g => ({ ...g, phone: e.target.value }))} required placeholder="Enter mobile number" /></div>
               <div><label className={labelClass}>Company *</label><input className={inputClass} value={guest.company} onChange={e => setGuest(g => ({ ...g, company: e.target.value }))} required placeholder="Enter your company name" /></div>
               <div><label className={labelClass}>Designation *</label><input className={inputClass} value={guest.designation} onChange={e => setGuest(g => ({ ...g, designation: e.target.value }))} required placeholder="Enter your designation" /></div>
+              <div><label className={labelClass}>ITLC Member Name (Referred by) *</label><input className={inputClass} value={guest.itlcMemberName} onChange={e => setGuest(g => ({ ...g, itlcMemberName: e.target.value }))} required placeholder="Name of the ITLC member who invited you" /></div>
               <button disabled={busy} className="w-full rounded-xl bg-blue-800 px-5 py-3.5 font-semibold text-white transition hover:bg-blue-900 disabled:opacity-60">Continue</button>
               <button type="button" className="block w-full text-center text-sm text-slate-500" onClick={() => { setStep('start'); setError('') }}>Back</button>
             </form>}

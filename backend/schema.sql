@@ -125,6 +125,7 @@ CREATE TABLE IF NOT EXISTS tour_registrations (
     guest_age INT NULL,
     guest_company VARCHAR(255) NULL,
     guest_designation VARCHAR(255) NULL,
+    guest_itlc_member_name VARCHAR(255) NULL,
     response VARCHAR(20) NOT NULL DEFAULT 'pending',
     participant_name VARCHAR(255) NOT NULL,
     participant_phone VARCHAR(50) NOT NULL,

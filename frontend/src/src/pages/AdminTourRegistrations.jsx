@@ -165,7 +165,7 @@ export default function AdminTourRegistrations() {
 
   function handleExport() {
     if (!registrations.length) { alert('No registrations to export.'); return }
-    const headers = ['Name', 'Type', 'Phone', 'Company', 'Designation', 'Response', 'Rooms', 'Payment Status', 'Payment Slip', 'Amount (INR)', 'Special Requirements', 'Registered At']
+    const headers = ['Name', 'Type', 'Phone', 'Company', 'Designation', 'ITLC Member Referred By', 'Response', 'Rooms', 'Payment Status', 'Payment Slip', 'Amount (INR)', 'Special Requirements', 'Registered At']
     const rows = registrations.map(r => {
       const isGuest = !!r.is_guest
       return [
@@ -174,6 +174,7 @@ export default function AdminTourRegistrations() {
         r.participant_phone || 'N/A',
         isGuest ? (r.guest_company || 'N/A') : (r.member?.company || 'N/A'),
         isGuest ? (r.guest_designation || 'N/A') : (r.member?.designation || 'N/A'),
+        isGuest ? (r.guest_itlc_member_name || 'N/A') : 'N/A',
         (r.response || 'pending').toUpperCase(),
         (r.rooms || []).map((room, i) => `Room ${i + 1}: ${roomSummary(room)}`).join(' | '),
         (r.payment_status || 'not_required').toUpperCase(),
@@ -301,6 +302,7 @@ export default function AdminTourRegistrations() {
                           {isGuest && <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 flex-shrink-0">GUEST</span>}
                         </div>
                         {(designation || company) && <p className="text-xs text-slate-600 dark:text-slate-400 truncate">{[designation, company].filter(Boolean).join(' • ')}</p>}
+                        {isGuest && r.guest_itlc_member_name && <p className="text-xs text-slate-500 truncate">Invited by: {r.guest_itlc_member_name}</p>}
                         <p className="text-xs text-slate-500">{r.participant_phone}</p>
                       </div>
                     </div>
