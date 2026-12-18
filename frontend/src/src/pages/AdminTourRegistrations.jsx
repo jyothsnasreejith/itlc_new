@@ -118,7 +118,7 @@ export default function AdminTourRegistrations() {
       let memberMap = new Map()
       if (memberIds.length) {
         const { data: members, error: membersError } = await supabase
-          .from('members').select('id, full_name, email, phone_number, designation, company, itlc_chapter_name')
+          .from('members').select('id, full_name, email, personal_email, professional_email, phone_number, designation, company, itlc_chapter_name')
           .in('id', memberIds)
         if (membersError) throw membersError
         memberMap = new Map((members || []).map(m => [m.id, m]))
@@ -165,13 +165,15 @@ export default function AdminTourRegistrations() {
 
   function handleExport() {
     if (!registrations.length) { alert('No registrations to export.'); return }
-    const headers = ['Name', 'Type', 'Phone', 'Company', 'Designation', 'ITLC Member Referred By', 'Response', 'Rooms', 'Payment Status', 'Payment Slip', 'Amount (INR)', 'Special Requirements', 'Registered At']
+    const headers = ['Name', 'Type', 'Phone', 'Personal Email', 'Professional Email', 'Company', 'Designation', 'ITLC Member Referred By', 'Response', 'Rooms', 'Payment Status', 'Payment Slip', 'Amount (INR)', 'Special Requirements', 'Registered At']
     const rows = registrations.map(r => {
       const isGuest = !!r.is_guest
       return [
         r.participant_name || r.member?.full_name || 'N/A',
         isGuest ? 'Guest' : 'Member',
         r.participant_phone || 'N/A',
+        isGuest ? 'N/A' : (r.member?.personal_email || r.member?.email || 'N/A'),
+        isGuest ? 'N/A' : (r.member?.professional_email || 'N/A'),
         isGuest ? (r.guest_company || 'N/A') : (r.member?.company || 'N/A'),
         isGuest ? (r.guest_designation || 'N/A') : (r.member?.designation || 'N/A'),
         isGuest ? (r.guest_itlc_member_name || 'N/A') : 'N/A',

@@ -24,7 +24,7 @@ const isServerless = process.env.VERCEL === '1' || process.env.NODE_ENV === 'pro
 // Enable CORS
 app.use(cors({
   origin: '*',
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'apikey']
 }));
 
