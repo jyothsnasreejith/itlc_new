@@ -330,9 +330,6 @@ export default function AdminTourRegistrations() {
                       {r.payment_slip_url
                         ? <a href={r.payment_slip_url} target="_blank" rel="noreferrer" className="text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline">View payment slip</a>
                         : <span className="text-xs text-slate-400">No payment slip uploaded</span>}
-                      {r.payment_status !== 'paid' && (
-                        <button type="button" onClick={() => updatePaymentStatus(r.id, 'paid')} className="text-[11px] font-bold px-2 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-700">Mark Paid</button>
-                      )}
                       {r.payment_status !== 'rejected' && (
                         <button type="button" onClick={() => updatePaymentStatus(r.id, 'rejected')} className="text-[11px] font-bold px-2 py-1 rounded bg-rose-600 text-white hover:bg-rose-700">Reject</button>
                       )}
