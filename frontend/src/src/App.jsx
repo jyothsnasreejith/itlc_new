@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react'
 import { Routes, Route, Navigate } from 'react-router-dom'
+import { getActiveUser } from './lib/session'
 
 // Public Lightweight Pages
 const OnamEventRegistration = lazy(() => import('./pages/OnamEventRegistration'))
@@ -39,7 +40,7 @@ const AdminTourRegistrations = lazy(() => import('./pages/AdminTourRegistrations
 const AdminTourPricing = lazy(() => import('./pages/AdminTourPricing'))
 
 function RootRedirect() {
-  const user = JSON.parse(localStorage.getItem('user') || 'null')
+  const user = getActiveUser()
   const isLoggedIn = !!user
   
   if (isLoggedIn) {
@@ -56,7 +57,7 @@ function RootRedirect() {
 }
 
 function AdminProtectedRoute({ children }) {
-  const user = JSON.parse(localStorage.getItem('user') || 'null')
+  const user = getActiveUser()
   const isAdmin = user?.role === 'admin'
 
   if (!isAdmin) {
@@ -67,7 +68,7 @@ function AdminProtectedRoute({ children }) {
 }
 
 function MemberProtectedRoute({ children }) {
-  const user = JSON.parse(localStorage.getItem('user') || 'null')
+  const user = getActiveUser()
   const isAuthorized = user && (user.role === 'member' || user.role === 'admin' || user.role === 'event_manager')
 
   if (!isAuthorized) {

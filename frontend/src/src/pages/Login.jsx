@@ -46,7 +46,9 @@ export default function Login() {
       })
       const result = await response.json()
 
-      if (response.ok && result.success) {
+      if (response.ok && result.success && !result.token) {
+        setError('Login succeeded but the server issued no session token. Check that JWT_SECRET is set on the backend.')
+      } else if (response.ok && result.success) {
         localStorage.setItem('user', JSON.stringify({
           id: result.staff.id,
           username: result.staff.username,

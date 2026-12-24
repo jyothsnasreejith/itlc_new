@@ -1,4 +1,5 @@
 // Custom Supabase Client Mock routing to local Node.js + MySQL backend
+import { clearSession, getStoredUser, isStaffRole } from './session';
 const API_URL = (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_URL) 
   || (typeof process !== 'undefined' && process.env && process.env.VITE_API_URL)
   || 'http://localhost:5000/api';
@@ -203,7 +204,17 @@ class QueryBuilder {
     });
 
     if (!response.ok) {
-      const err = await response.json();
+      const err = await response.json().catch(() => ({}));
+      // Staff session expired or missing: send the user back to login instead of
+      // leaving them on an admin page where every save fails.
+      if (response.status === 401 && typeof window !== 'undefined' && isStaffRole(getStoredUser()?.role)) {
+        clearSession();
+        if (!window.__sessionExpiredRedirect) {
+          window.__sessionExpiredRedirect = true;
+          alert('Your session has expired. Please log in again.');
+          window.location.href = '/login';
+        }
+      }
       throw new Error(err.error || 'Query failed');
     }
 
