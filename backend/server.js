@@ -775,16 +775,45 @@ app.post('/api/query', async (req, res) => {
     }
   }
 
-  // event_registrations: members/guests only ever INSERT their own registration
-  // (confirmed via frontend audit — no member page updates an existing row).
-  // The only UPDATE call site is the admin approve/reject action, so UPDATE on this
-  // table requires a staff token; INSERT stays open for public/member registration.
+  // event_registrations UPDATE: staff may update anything. Members also update their
+  // own existing row when they accept/decline an invitation (EventRegistrationConfirmation),
+  // so a non-staff caller is allowed only that narrow shape: one row targeted by id,
+  // touching only status/payment fields, with status approved/rejected. If a member
+  // token is presented, the row must belong to that member.
   if (table === 'event_registrations' && action === 'update') {
     const authHeader = req.headers['authorization'] || '';
     const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
     const staff = verifyStaffToken(bearerToken);
     if (!staff) {
-      return res.status(401).json({ error: 'Staff authentication required to modify this resource' });
+      const MEMBER_UPDATABLE_FIELDS = new Set(['status', 'payment_id', 'payment_amount', 'payment_status']);
+      const row = data && typeof data === 'object' && !Array.isArray(data) ? data : null;
+      const idFilter = Array.isArray(filters) && filters.length === 1 && filters[0]
+        && filters[0].type === 'eq' && filters[0].column === 'id' && filters[0].value != null
+        ? filters[0] : null;
+      const fieldsOk = row && Object.keys(row).length > 0
+        && Object.keys(row).every(k => MEMBER_UPDATABLE_FIELDS.has(k));
+      const statusOk = !row || row.status === undefined || row.status === 'approved' || row.status === 'rejected';
+      if (!idFilter || !fieldsOk || !statusOk) {
+        return res.status(401).json({ error: 'Staff authentication required to modify this resource' });
+      }
+      if (bearerToken) {
+        const callerMemberId = verifyMemberToken(bearerToken);
+        if (!callerMemberId) {
+          return res.status(401).json({ error: 'Invalid or expired session token' });
+        }
+        try {
+          const [ownerRows] = await pool.query(
+            'SELECT member_id FROM event_registrations WHERE id = ? LIMIT 1',
+            [idFilter.value]
+          );
+          if (!ownerRows.length || String(ownerRows[0].member_id) !== String(callerMemberId)) {
+            return res.status(403).json({ error: 'You can only modify your own registration' });
+          }
+        } catch (err) {
+          console.error('Registration ownership check failed:', err);
+          return res.status(500).json({ error: 'Unable to verify registration ownership' });
+        }
+      }
     }
   }
 
